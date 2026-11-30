@@ -1,0 +1,90 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NavigationManager Nav
+@using Microsoft.EntityFrameworkCore
+
+@if (visible)
+{
+    <div class="modal-backdrop onboarding-backdrop" @onclick="DismissAsync">
+        <div class="card onboarding-modal" role="dialog" aria-labelledby="onboarding-title" aria-modal="true" @onclick:stopPropagation>
+            <div class="card-head">
+                <h2 id="onboarding-title" style="margin:0;font-size:1.05rem">@steps[step].Title</h2>
+                <span class="muted small">Step @(step + 1) of @steps.Length</span>
+            </div>
+            <div class="card-pad onboarding-body">
+                <p style="margin:0 0 16px 0;line-height:1.5">@steps[step].Body</p>
+                @if (!string.IsNullOrEmpty(steps[step].Tip))
+                {
+                    <div class="alert" style="margin:0;font-size:12px;padding:10px 12px">
+                        <Icon Name="@steps[step].Icon" /> @steps[step].Tip
+                    </div>
+                }
+            </div>
+            <div class="card-pad onboarding-foot row-inline" style="justify-content:space-between;border-top:1px solid var(--line)">
+                <button type="button" class="btn btn-sm btn-ghost" @onclick="DismissAsync">Skip tour</button>
+                <div class="row-inline" style="gap:8px">
+                    @if (step > 0)
+                    {
+                        <button type="button" class="btn btn-sm" @onclick="Prev">Back</button>
+                    }
+                    @if (step < steps.Length - 1)
+                    {
+                        <button type="button" class="btn btn-sm btn-primary" @onclick="Next">Next</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="btn btn-sm btn-primary" @onclick="FinishAndOpenQuery"><Icon Name="terminal" />Open query workspace</button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public string UserId { get; set; } = "";
+    [Parameter] public EventCallback OnCompleted { get; set; }
+
+    private bool visible = true;
+    private int step;
+
+    private readonly Step[] steps =
+    [
+        new("Welcome to Query Gate", "Query Gate is your governed SQL workspace. You run queries through the app, not with shared database passwords. Every execution is permission-checked and audited.", null, "terminal"),
+        new("Browse database objects", "Open the Objects panel beside the editor. Click a table for a starter SELECT, expand columns, or right-click for more actions.", "Use the panel button next to the query tabs if the sidebar is hidden.", "list"),
+        new("Run and format SQL", "Press F5 or Ctrl+Enter to run. Use the Format button or Shift+Alt+F to tidy SQL. Results appear below or beside the editor.", null, "play"),
+        new("Jump anywhere quickly", "Press Ctrl+K (or Cmd+K on Mac) to open the command palette. Jump to pages, switch databases, and open workspace tools.", "Try it from any signed-in page.", "search"),
+        new("You are ready to query", "Open the workspace when you are ready. You can revisit documentation from the sidebar anytime.", null, "check"),
+    ];
+
+    private sealed record Step(string Title, string Body, string? Tip, string Icon);
+
+    private void Next() => step = Math.Min(step + 1, steps.Length - 1);
+
+    private void Prev() => step = Math.Max(step - 1, 0);
+
+    private async Task DismissAsync() => await CompleteAsync();
+
+    private async Task FinishAndOpenQuery()
+    {
+        await CompleteAsync();
+        Nav.NavigateTo("query");
+    }
+
+    private async Task CompleteAsync()
+    {
+        if (string.IsNullOrEmpty(UserId)) { visible = false; await OnCompleted.InvokeAsync(); return; }
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var user = await db.Users.SingleOrDefaultAsync(u => u.Id == UserId);
+            if (user is not null && !user.OnboardingCompleted)
+            {
+                user.OnboardingCompleted = true;
+                await db.SaveChangesAsync();
+            }
+        }
+        catch { /* non-fatal */ }
+        visible = false;
+        await OnCompleted.InvokeAsync();
+    }
+}

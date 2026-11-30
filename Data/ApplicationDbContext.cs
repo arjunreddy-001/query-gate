@@ -116,6 +116,7 @@ public class ApplicationDbContext(
         builder.Entity<ApplicationUser>(entity =>
         {
             entity.Property(user => user.DisplayName).HasMaxLength(200);
+            entity.Property(user => user.AvatarPreset).HasMaxLength(32);
             entity.Property(user => user.CreatedBy).HasMaxLength(450);
         });
 

@@ -72,10 +72,17 @@ else
             @foreach (var t in tabs)
             {
                 var isEditing = editingTabId == t.Id;
-                <div class="ws-tab @(t.Id == activeId ? "active" : "")"
+                <div class="ws-tab @(t.Id == activeId ? "active" : "") @(dragTabId == t.Id ? "dragging" : "") @(dragOverTabId == t.Id ? "drop-target" : "")"
+                     draggable="true"
                      @onclick="() => Activate(t.Id)"
                      @ondblclick="() => StartRenameTab(t)"
-                     title="@(t.LinkedFileName is not null ? $"File: {t.LinkedFileName} · Click to switch · Double-click to rename" : "Click to switch · Double-click to rename")">
+                     @ondragstart="e => OnTabDragStart(e, t.Id)"
+                     @ondragenter="() => dragOverTabId = t.Id"
+                     @ondragleave="OnTabDragLeave"
+                     @ondragover:preventDefault
+                     @ondrop="e => OnTabDrop(e, t.Id)"
+                     @ondragend="OnTabDragEnd"
+                     title="@(t.LinkedFileName is not null ? $"File: {t.LinkedFileName} · Click to switch · Double-click to rename · Drag to reorder" : "Click to switch · Double-click to rename · Drag to reorder")">
                     @if (isEditing)
                     {
                         <input class="tab-rename-input"
@@ -99,7 +106,7 @@ else
                             <span class="ws-tab-dirty" title="Unsaved file changes"></span>
                         }
                     }
-                    <button type="button" title="Close" @onclick:stopPropagation @onclick="() => CloseTab(t.Id)">×</button>
+                    <button type="button" title="Close" draggable="false" @onclick:stopPropagation @ondragstart:stopPropagation @onclick="() => CloseTab(t.Id)">×</button>
                 </div>
             }
             <button class="btn btn-sm btn-ghost" @onclick="NewTab"><Icon Name="plus" />New</button>
@@ -1048,6 +1055,7 @@ else
     private QueryTab? closingDirtyTab;
 
     [SupplyParameterFromQuery(Name = "db")] public Guid? DbParam { get; set; }
+    [SupplyParameterFromQuery(Name = "history")] public long? HistoryParam { get; set; }
 
     private List<ManagedDatabase> databases = [];
     private List<QueryTab> tabs = [];
@@ -1105,6 +1113,9 @@ else
     [SupplyParameterFromQuery(Name = "shortcuts")] public bool? ShortcutsParam { get; set; }
     private DotNetObjectReference<Query>? self;
     private string? lastRunSql;
+    private string? dragTabId;
+    private string? dragOverTabId;
+    private bool suppressTabActivate;
     private bool editingPreferences, automaticSuggestions = true, liveDiagnostics;
     private string? preferencesError;
     private int fontSize = 14;
@@ -1219,15 +1230,39 @@ else
         }
         catch { }
 
-        if (tabs.Count == 0) tabs.Add(new QueryTab { DatabaseId = DbParam ?? databases[0].Id, Sql = "SELECT TOP 10 * FROM sys.objects;" });
-        else if (DbParam is { } p && databases.Any(d => d.Id == p)) tabs.Add(new QueryTab { Name = "Query " + (tabs.Count + 1), DatabaseId = p });
-        activeId = tabs[^1].Id;
-        LoadTabResultState(Current);
+        var historyLaunch = HistoryParam;
+        if (historyLaunch is > 0)
+        {
+            var launched = await TryApplyHistoryLaunchAsync(historyLaunch.Value, createTab: true, syncFromEditor: false);
+            if (!launched)
+            {
+                if (tabs.Count == 0) tabs.Add(new QueryTab { DatabaseId = DbParam ?? databases[0].Id, Sql = "SELECT TOP 10 * FROM sys.objects;" });
+                else if (DbParam is { } p && databases.Any(d => d.Id == p)) tabs.Add(new QueryTab { Name = "Query " + (tabs.Count + 1), DatabaseId = p });
+                activeId = tabs[^1].Id;
+                LoadTabResultState(Current);
+            }
+        }
+        else
+        {
+            if (tabs.Count == 0) tabs.Add(new QueryTab { DatabaseId = DbParam ?? databases[0].Id, Sql = "SELECT TOP 10 * FROM sys.objects;" });
+            else if (DbParam is { } p && databases.Any(d => d.Id == p)) tabs.Add(new QueryTab { Name = "Query " + (tabs.Count + 1), DatabaseId = p });
+            activeId = tabs[^1].Id;
+            LoadTabResultState(Current);
+        }
 
         self = DotNetObjectReference.Create(this);
         await JS.InvokeVoidAsync("dbam.workspaceInit", "query-ws");
         await JS.InvokeAsync<bool>("dbam.editorInit", "main", "sql-editor", self, Current!.Sql, savedPreferences);
+        if (historyLaunch is > 0)
+        {
+            await JS.InvokeVoidAsync("dbam.editorSet", "main", Current!.Sql);
+        }
         await OnDbChanged();
+        if (historyLaunch is > 0)
+        {
+            side = "history";
+            sideOpen = true;
+        }
         StateHasChanged();
         if (layoutSplitHorizontal || !resultsVisible)
         {
@@ -1493,6 +1528,7 @@ else
 
     private async Task Activate(string id)
     {
+        if (suppressTabActivate) { suppressTabActivate = false; return; }
         if (id == activeId) return;
         await SyncCurrent();
         SaveTabResultState(Current);
@@ -1567,6 +1603,76 @@ else
         await JS.InvokeVoidAsync("dbam.editorSet", "main", sql);
         if (Current is not null) { Current.Sql = sql; if (name is not null) Current.Name = name; }
         await PersistAsync();
+    }
+
+    private async Task<bool> TryApplyHistoryLaunchAsync(long historyId, bool createTab, bool syncFromEditor = true)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var row = await db.QueryHistory.AsNoTracking().FirstOrDefaultAsync(h => h.Id == historyId && h.UserId == UserId);
+        if (row is null)
+        {
+            Say("That history entry was not found.", true);
+            return false;
+        }
+        if (!databases.Any(d => d.Id == row.DatabaseId))
+        {
+            Say("You no longer have access to that database.", true);
+            return false;
+        }
+
+        if (createTab)
+        {
+            if (syncFromEditor)
+            {
+                await SyncCurrent();
+                SaveTabResultState(Current);
+            }
+            var tabName = "Re-run " + row.ExecutedAt.ToLocalTime().ToString("g");
+            tabs.Add(new QueryTab { Name = tabName, DatabaseId = row.DatabaseId, Sql = row.SqlText });
+            activeId = tabs[^1].Id;
+            LoadTabResultState(Current);
+        }
+        else if (Current is not null)
+        {
+            Current.DatabaseId = row.DatabaseId;
+            Current.Sql = row.SqlText;
+        }
+
+        await PersistAsync();
+        return true;
+    }
+
+    private void OnTabDragStart(DragEventArgs e, string tabId)
+    {
+        dragTabId = tabId;
+        try { e.DataTransfer.EffectAllowed = "move"; } catch { }
+    }
+
+    private void OnTabDragLeave()
+    {
+        dragOverTabId = null;
+    }
+
+    private void OnTabDragEnd()
+    {
+        dragTabId = null;
+        dragOverTabId = null;
+    }
+
+    private async Task OnTabDrop(DragEventArgs e, string targetId)
+    {
+        dragOverTabId = null;
+        if (dragTabId is null || dragTabId == targetId) return;
+        var fromIdx = tabs.FindIndex(t => t.Id == dragTabId);
+        var toIdx = tabs.FindIndex(t => t.Id == targetId);
+        if (fromIdx < 0 || toIdx < 0) return;
+        var item = tabs[fromIdx];
+        tabs.RemoveAt(fromIdx);
+        tabs.Insert(toIdx, item);
+        dragTabId = null;
+        suppressTabActivate = true;
+        await PersistAsync();
+        StateHasChanged();
     }
 
     private async Task InsertSelect(DbObjectInfo o)

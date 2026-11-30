@@ -3,6 +3,7 @@
 @using System.ComponentModel.DataAnnotations
 @using Microsoft.AspNetCore.Identity
 @using DbAccessManager.Data
+@using DbAccessManager.Services
 
 @inject UserManager<ApplicationUser> UserManager
 @inject SignInManager<ApplicationUser> SignInManager
@@ -27,6 +28,24 @@
                 <InputText @bind-Value="Input.DisplayName" id="Input.DisplayName" class="form-control" placeholder="Enter your display name" />
                 <label for="Input.DisplayName" class="form-label">Display name (optional)</label>
                 <ValidationMessage For="() => Input.DisplayName" class="text-danger" />
+            </div>
+            <div class="mb-3">
+                <label class="form-label" style="display:block;margin-bottom:8px">Avatar color</label>
+                <p class="muted small" style="margin:0 0 10px 0">Your initials appear in the top bar. Pick a background color.</p>
+                <div class="avatar-picker-grid" role="listbox" aria-label="Avatar color">
+                    @foreach (var preset in UserAvatarPresets.All)
+                    {
+                        var selected = string.Equals(Input.AvatarPreset ?? "", preset.Key, StringComparison.Ordinal);
+                        <button type="button"
+                                class="avatar-picker-option @(selected ? "selected" : "")"
+                                title="@preset.Label"
+                                aria-selected="@(selected ? "true" : "false")"
+                                @onclick="() => Input.AvatarPreset = preset.Key">
+                            <UserAvatar Initials="@PreviewInitials" Preset="@preset.Key" Style="width:36px;height:36px;font-size:0.85rem" />
+                            <span class="avatar-picker-label">@preset.Label</span>
+                        </button>
+                    }
+                </div>
             </div>
             <div class="form-floating mb-3">
                 <InputText @bind-Value="Input.PhoneNumber" id="Input.PhoneNumber" class="form-control" placeholder="Enter your phone number" />
@@ -57,6 +76,19 @@
     private string? username;
     private string? phoneNumber;
     private string? displayName;
+    private string? avatarPreset;
+
+    private string PreviewInitials
+    {
+        get
+        {
+            var name = (Input?.DisplayName ?? displayName ?? username ?? "U").Trim();
+            if (string.IsNullOrEmpty(name)) return "?";
+            var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2) return $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[1][0])}";
+            return char.ToUpperInvariant(name[0]).ToString();
+        }
+    }
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -78,9 +110,11 @@
         username = await UserManager.GetUserNameAsync(user);
         phoneNumber = await UserManager.GetPhoneNumberAsync(user);
         displayName = user.DisplayName;
+        avatarPreset = user.AvatarPreset;
 
         Input.PhoneNumber ??= phoneNumber;
         Input.DisplayName ??= displayName;
+        Input.AvatarPreset ??= avatarPreset;
 
         await using var db = await DbFactory.CreateDbContextAsync();
         var isSuperAdmin = await UserManager.IsInRoleAsync(user, DbAccessManager.Security.Roles.SuperAdmin);
@@ -134,13 +168,17 @@
         }
 
         var normalizedDisplayName = (Input.DisplayName ?? string.Empty).Trim();
-        if (normalizedDisplayName != (displayName ?? string.Empty))
+        var normalizedAvatar = UserAvatarPresets.Normalize(Input.AvatarPreset);
+        var profileChanged = normalizedDisplayName != (displayName ?? string.Empty)
+            || normalizedAvatar != UserAvatarPresets.Normalize(avatarPreset);
+        if (profileChanged)
         {
             user.DisplayName = normalizedDisplayName;
+            user.AvatarPreset = normalizedAvatar;
             var updateResult = await UserManager.UpdateAsync(user);
             if (!updateResult.Succeeded)
             {
-                RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to set display name.", HttpContext);
+                RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to update profile.", HttpContext);
                 return;
             }
         }
@@ -172,6 +210,8 @@
         [StringLength(200)]
         [Display(Name = "Display name")]
         public string? DisplayName { get; set; }
+
+        public string? AvatarPreset { get; set; }
 
         [Display(Name = "Phone number")]
         public string? PhoneNumber { get; set; }

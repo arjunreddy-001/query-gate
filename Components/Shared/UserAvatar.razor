@@ -1,0 +1,11 @@
+@using DbAccessManager.Services
+
+<span class="avatar @UserAvatarPresets.CssClass(Preset) @Class" style="@Style" title="@Title" aria-hidden="@(string.IsNullOrEmpty(Title) ? "true" : null)">@Initials</span>
+
+@code {
+    [Parameter] public string Initials { get; set; } = "?";
+    [Parameter] public string? Preset { get; set; }
+    [Parameter] public string? Class { get; set; }
+    [Parameter] public string? Style { get; set; }
+    [Parameter] public string? Title { get; set; }
+}

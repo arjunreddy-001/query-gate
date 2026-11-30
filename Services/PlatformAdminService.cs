@@ -113,6 +113,7 @@ public sealed partial class PlatformAdminService(
                 DisplayName = finalName,
                 IsActive = true,
                 MustChangePassword = true,
+                OnboardingCompleted = false,
                 CreatedBy = actor.UserName
             };
             var createRes = await users.CreateAsync(user, generatedPassword);
@@ -472,6 +473,7 @@ public sealed partial class PlatformAdminService(
                 DisplayName = trimmedEmail.Split('@')[0],
                 IsActive = true,
                 MustChangePassword = true,
+                OnboardingCompleted = false,
                 CreatedBy = actor.UserName
             };
             var createRes = await users.CreateAsync(user, generatedPassword);

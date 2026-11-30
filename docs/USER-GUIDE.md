@@ -85,7 +85,11 @@ Permissions flagged as _dangerous_ (CREATE/ALTER/DROP/TRUNCATE, DYNAMIC_SQL, LIN
 
 ### Dashboard
 
-Overview of your accessible databases, pending requests and recent activity.
+Overview of your accessible databases, pending requests and recent activity. **Recent activity** lists your latest queries; click **Re-run** to open the SQL in a new query workspace tab (History panel opens automatically).
+
+The first time you sign in, a short **getting started tour** walks through the workspace, object explorer, run shortcuts, and the command palette. You can skip it anytime. Dismissing or finishing the tour does not show again for your account.
+
+Under **Account settings → Profile**, choose a **display name** and **avatar color** for your initials in the top bar.
 
 ### Query workspace (_Query workspace_)
 
@@ -134,7 +138,7 @@ On narrow screens the Objects, Saved and History panel starts closed. Use the pa
    - **Pre-execution Impact Assessment**: enabled by default via the shield icon button (**Impact check**) in the query toolbar. Before running INSERT, UPDATE, DELETE, or DROP commands, Query Gate analyzes the exact records that will be mutated or destroyed and displays an impact preview with statement details and affected row counts for confirmation. For maximum execution speed when confident, click the shield icon button to toggle Impact check off.
    - **Dry run**: executes inside a transaction and **rolls back**, so use it to test INSERT/UPDATE/DELETE safely.
    - **Timeout**: override per run (limited by the admin maximum).
-   - **Tabs** are remembered in your browser. **Saved queries** (up to 50 per database) and **History** are in the side panel.
+   - **Tabs** are remembered in your browser. Drag a tab left or right to reorder; order is saved with your tab set. Double-click a tab title to rename. **Saved queries** (up to 50 per database) and **History** are in the side panel.
 5. Results appear in a grid (the row cap applies); the **Messages** tab shows errors and row counts.
    - **Results Grid Overhaul**:
      - **Interactive Column Resizing**: drag the vertical dividers between column headers to resize columns to any width.

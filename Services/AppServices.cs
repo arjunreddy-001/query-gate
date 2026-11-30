@@ -306,7 +306,7 @@ public sealed class UserAdminService(
                 user = new ApplicationUser
                 {
                     UserName = email, Email = email, EmailConfirmed = true, DisplayName = finalDisplayName, IsActive = true,
-                    MustChangePassword = true, ExpiresAt = expiresAt, CreatedBy = actor.UserName
+                    MustChangePassword = true, OnboardingCompleted = false, ExpiresAt = expiresAt, CreatedBy = actor.UserName
                 };
                 var result = await users.CreateAsync(user, password);
                 if (!result.Succeeded) return OpResult.Fail(string.Join(" ", result.Errors.Select(e => e.Description)));

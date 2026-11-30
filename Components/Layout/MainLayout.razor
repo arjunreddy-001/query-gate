@@ -142,7 +142,7 @@
             <a class="icon-btn" href="notifications" title="Notifications"><Icon Name="bell" />@if (unread > 0) { <span class="dot">@unread</span> }</a>
             <details class="rel topbar-user">
                 <summary class="user-chip" style="list-style:none">
-                    <span class="avatar">@initials</span>
+                    <UserAvatar Initials="@initials" Preset="@avatarPreset" />
                     <span class="who"><b>@displayName</b><span>@roleText</span></span>
                 </summary>
                 <div class="menu topbar-menu">
@@ -212,7 +212,7 @@
     private CommandPalette? paletteRef;
     private int unread;
     private bool isAdmin, isAuditor, isSuperAdmin, canViewHealth, mobileNavOpen, maintenanceMode;
-    private string displayName = "", initials = "?", roleText = "", maintenanceMessage = "";
+    private string displayName = "", initials = "?", avatarPreset = "", roleText = "", maintenanceMessage = "";
     private string? currentTenantName;
     private string? currentTenantSlug;
     private List<Tenant> userTenants = [];
@@ -221,7 +221,7 @@
     private string? userId;
     private DotNetObjectReference<MainLayout>? self;
 
-    private sealed record CachedLayoutUser(string DisplayName, bool MustChangePassword, List<Tenant> Tenants);
+    private sealed record CachedLayoutUser(string DisplayName, string AvatarPreset, bool MustChangePassword, List<Tenant> Tenants);
 
     private void CloseMobileNav() => mobileNavOpen = false;
     private void HandleNavKey(KeyboardEventArgs args)
@@ -266,7 +266,7 @@
         if (cachedLayout is null)
         {
             await using var db = await DbFactory.CreateDbContextAsync();
-            var record = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.DisplayName, u.MustChangePassword }).FirstOrDefaultAsync();
+            var record = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.DisplayName, u.AvatarPreset, u.MustChangePassword }).FirstOrDefaultAsync();
             var resolvedName = ResolveDisplayName(record?.DisplayName, email);
             var mustChange = record?.MustChangePassword == true;
 
@@ -290,7 +290,7 @@
                 }
             }
 
-            cachedLayout = new CachedLayoutUser(resolvedName, mustChange, tenants);
+            cachedLayout = new CachedLayoutUser(resolvedName, record?.AvatarPreset ?? "", mustChange, tenants);
             if (userId is not null && !mustChange)
             {
                 Cache.Set(layoutCacheKey, cachedLayout, TimeSpan.FromMinutes(1));
@@ -298,6 +298,7 @@
         }
 
         displayName = cachedLayout.DisplayName;
+        avatarPreset = cachedLayout.AvatarPreset;
         initials = string.Concat(displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
         if (initials.Length == 0) initials = "?";
 

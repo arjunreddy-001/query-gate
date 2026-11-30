@@ -8,6 +8,11 @@
 
 <PageTitle>Dashboard · Query Gate</PageTitle>
 
+@if (showOnboarding)
+{
+    <OnboardingTour UserId="@UserId" OnCompleted="OnOnboardingDone" />
+}
+
 <div class="dashboard-page">
     <div class="hero">
         <h1>@Greeting(), @firstName</h1>
@@ -87,7 +92,7 @@
                     {
                         <div>
                             <div class="row-inline"><span class="badge @OutcomeClass(h.Outcome)">@h.Outcome</span><span class="faint small">@Ago(h.ExecutedAt) · @h.DurationMs ms</span>
-                                <a class="btn btn-sm" href="query?db=@h.DatabaseId" style="margin-left:auto" title="Open in workspace"><Icon Name="terminal" /></a>
+                                <a class="btn btn-sm btn-primary" href="query?history=@h.Id" style="margin-left:auto" title="Open this SQL in the query workspace"><Icon Name="play" />Re-run</a>
                             </div>
                             <div class="cell-sql" title="@h.SqlText">@TruncateSql(h.SqlText)</div>
                         </div>
@@ -103,6 +108,7 @@
     private List<QueryHistory> recent = [];
     private int activeGrants, expiring, openRequests, pendingApprovals, unread;
     private string firstName = "";
+    private bool showOnboarding;
 
     protected override async Task OnLoadAsync()
     {
@@ -112,8 +118,9 @@
         databases = await Permissions.GetAccessibleDatabasesAsync(UserId);
         unread = await Notifications.UnreadCountAsync(UserId);
         await using var db = await DbFactory.CreateDbContextAsync();
-        var preferredName = await db.Users.AsNoTracking().Where(u => u.Id == UserId).Select(u => u.DisplayName).FirstOrDefaultAsync();
-        if (!string.IsNullOrWhiteSpace(preferredName)) firstName = preferredName;
+        var profile = await db.Users.AsNoTracking().Where(u => u.Id == UserId).Select(u => new { u.DisplayName, u.OnboardingCompleted }).FirstOrDefaultAsync();
+        if (!string.IsNullOrWhiteSpace(profile?.DisplayName)) firstName = profile.DisplayName;
+        showOnboarding = profile is { OnboardingCompleted: false };
         var now = DateTimeOffset.UtcNow;
         activeGrants = await db.PermissionGrants.CountAsync(g => g.UserId == UserId && g.EndsAt > now && (g.StartsAt == null || g.StartsAt <= now));
         expiring = await db.PermissionGrants.CountAsync(g => g.UserId == UserId && g.EndsAt > now && g.EndsAt <= now.AddHours(24));
@@ -137,4 +144,6 @@
         if (string.IsNullOrEmpty(sql)) return "";
         return sql.Length > 80 ? sql[..77] + "…" : sql;
     }
+
+    private void OnOnboardingDone() => showOnboarding = false;
 }
