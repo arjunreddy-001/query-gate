@@ -86,3 +86,7 @@ This repository maintains all development workflows and runbooks centrally in [`
 When adding a new skill, define it once inside `.github/skills/<skill-name>/SKILL.md` and reference it in the platform instruction files (`AGENTS.md`, `CLAUDE.md`, `.cursor/rules/skills.mdc`, `.github/copilot-instructions.md`).
 
 
+
+---
+
+Built by [Arjun Reddy](https://arjunreddy.in) · [Portfolio and other projects](https://arjunreddy.in)
