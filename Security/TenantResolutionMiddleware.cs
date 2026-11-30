@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using DbAccessManager.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -66,6 +67,9 @@ public sealed class TenantResolutionMiddleware(
 
                         if (refTenant is not null)
                         {
+                            if (await DenyIfNotWorkspaceMemberAsync(context, refTenant.Id, apiResponse: false))
+                                return;
+
                             tenantContext.SetTenant(refTenant.Id, refTenant.Slug, refTenant.Name);
                             await next(context);
                             return;
@@ -144,6 +148,9 @@ public sealed class TenantResolutionMiddleware(
 
                 if (slugTenant is not null)
                 {
+                    if (await DenyIfNotWorkspaceMemberAsync(context, slugTenant.Id, apiResponse: false))
+                        return;
+
                     tenantContext.SetTenant(slugTenant.Id, slugTenant.Slug, slugTenant.Name);
 
                     // Adjust PathBase and Path for downstream routing
@@ -184,6 +191,9 @@ public sealed class TenantResolutionMiddleware(
 
             if (headerTenant is not null)
             {
+                if (await DenyIfNotWorkspaceMemberAsync(context, headerTenant.Id, apiResponse: path.StartsWithSegments("/api")))
+                    return;
+
                 tenantContext.SetTenant(headerTenant.Id, headerTenant.Slug, headerTenant.Name);
                 await next(context);
                 return;
@@ -241,5 +251,32 @@ public sealed class TenantResolutionMiddleware(
         }
 
         await next(context);
+    }
+
+    private async Task<bool> DenyIfNotWorkspaceMemberAsync(HttpContext context, Guid tenantId, bool apiResponse)
+    {
+        if (context.User.Identity?.IsAuthenticated != true)
+            return false;
+
+        if (WorkspaceMembership.IsSuperAdmin(context.User))
+            return false;
+
+        var userId = context.User.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+            return false;
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+        if (await WorkspaceMembership.IsMemberAsync(db, userId, tenantId))
+            return false;
+
+        if (apiResponse)
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsync("You are not a member of this workspace.");
+            return true;
+        }
+
+        context.Response.Redirect("/select-tenant");
+        return true;
     }
 }

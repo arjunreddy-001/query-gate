@@ -504,8 +504,27 @@ public sealed class ExecutionService(
                 userStatus = u is not null ? new CachedUserStatus(u.Id, u.Email ?? "", u.IsActive, u.ExpiresAt, u.TimeoutOverrideSeconds, u.SecurityStamp) : null;
             }
             if (userStatus is null || !userStatus.CanSignIn(DateTimeOffset.UtcNow)) return await Deny("Denied", "Your account is inactive or expired.");
+
+            if (db.CurrentTenantId is Guid workspaceTenantId)
+            {
+                var (_, roleNames) = await permissions.GetUserRolesAsync(db, actor.UserId);
+                var isSuperAdmin = roleNames.Values.Any(r => string.Equals(r, Roles.SuperAdmin, StringComparison.OrdinalIgnoreCase));
+                if (!isSuperAdmin)
+                {
+                    if (!await WorkspaceMembership.IsMemberAsync(db, actor.UserId, workspaceTenantId, ct))
+                        return await Deny("Denied", "You are not a member of this workspace.");
+                }
+            }
         }
         if (!database.IsActive) return await Deny("Denied", "This database is disabled.");
+
+        if (!isSystem && db.CurrentTenantId is Guid currentTenantId && database.TenantId != currentTenantId)
+        {
+            var (_, roleNamesForDb) = await permissions.GetUserRolesAsync(db, actor.UserId);
+            var superAdmin = roleNamesForDb.Values.Any(r => string.Equals(r, Roles.SuperAdmin, StringComparison.OrdinalIgnoreCase));
+            if (!superAdmin)
+                return await Deny("Denied", "Database does not belong to the current workspace.");
+        }
 
         if (!isSystem && await settings.GetPlatformBoolAsync("Platform:MaintenanceMode"))
         {

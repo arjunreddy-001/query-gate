@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
 using Microsoft.AspNetCore.Http;
@@ -146,6 +147,32 @@ public class TenantResolutionMiddlewareTests
         Assert.Empty(nextCalls); // Request terminated by redirect
         Assert.Equal(302, context.Response.StatusCode);
         Assert.Equal("/t/acme/dashboard", context.Response.Headers.Location.ToString());
+    }
+
+    [Fact]
+    public async Task InvokeAsync_HeaderTenantForbiddenWhenAuthenticatedButNotMember()
+    {
+        var (middleware, cache, factory, nextCalls) = CreateMiddleware();
+        var tenantId = Guid.NewGuid();
+        cache.SetBySlug("partner", new CachedTenant(tenantId, "partner", "Partner Portal", true));
+
+        var context = new DefaultHttpContext();
+        context.Request.Path = "/api/v1/query/execute";
+        context.Request.Headers["X-Tenant-Slug"] = "partner";
+        context.User = new ClaimsPrincipal(new ClaimsIdentity(
+            [new Claim(ClaimTypes.NameIdentifier, "user-not-a-member")],
+            authenticationType: "Test",
+            nameType: ClaimTypes.Name,
+            roleType: ClaimTypes.Role));
+
+        var tenantContext = new TenantContext();
+        var tenantAccessor = new TenantContextAccessor();
+
+        await middleware.InvokeAsync(context, tenantContext, tenantAccessor);
+
+        Assert.Empty(nextCalls);
+        Assert.Equal(StatusCodes.Status403Forbidden, context.Response.StatusCode);
+        Assert.False(tenantContext.IsResolved);
     }
 
     [Fact]

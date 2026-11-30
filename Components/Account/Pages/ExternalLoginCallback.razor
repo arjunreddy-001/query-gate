@@ -1,8 +1,9 @@
 @page "/Account/ExternalLoginCallback"
-@using System.IdentityModel.Tokens.Jwt
 @using System.Text.Json
 @using Microsoft.AspNetCore.Identity
+@using DbAccessManager.Components.Account
 @inject OidcService Oidc
+@inject IdentityRedirectManager RedirectManager
 @inject SettingsService Settings
 @inject CryptoService Crypto
 @inject UserManager<ApplicationUser> UserManager
@@ -108,11 +109,18 @@
             return;
         }
 
-        // Parse claims from id_token
-        var handler = new JwtSecurityTokenHandler();
-        var jwt = handler.ReadJwtToken(idToken);
-        var email = jwt.Claims.FirstOrDefault(c => c.Type is "email" or "upn" or "preferred_username" or "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress")?.Value;
-        var displayName = jwt.Claims.FirstOrDefault(c => c.Type is "name" or "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")?.Value;
+        var savedNonce = HttpContext.Request.Cookies["qg_oidc_nonce"];
+        var idValidation = await Oidc.ValidateIdTokenAsync(idToken, authority ?? "", clientId ?? "", savedNonce ?? "");
+        if (!idValidation.Success || idValidation.Principal is null)
+        {
+            await Audit.TryWriteAsync(new Actor("anonymous", "Invalid ID Token", ip, userAgent), "Auth", "OidcLogin", "Denied", idValidation.Error ?? "ID token validation failed");
+            Nav.NavigateTo("Account/Login?error=" + Uri.EscapeDataString(idValidation.Error ?? "Invalid identity token from provider."), replace: true);
+            return;
+        }
+
+        var claims = idValidation.Principal.Claims;
+        var email = claims.FirstOrDefault(c => c.Type is "email" or "upn" or "preferred_username" or "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress")?.Value;
+        var displayName = claims.FirstOrDefault(c => c.Type is "name" or "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name")?.Value;
 
         if (string.IsNullOrWhiteSpace(email))
         {
@@ -147,11 +155,11 @@
         await SignInManager.SignInAsync(user, isPersistent: false);
         await Audit.TryWriteAsync(new Actor(user.Id, email, ip, userAgent), "Auth", "OidcLogin", "Success", $"Provider: {authority}");
 
-        var returnUrl = HttpContext.Request.Cookies["qg_oidc_return"] ?? "/";
+        var returnUrl = HttpContext.Request.Cookies["qg_oidc_return"];
         HttpContext.Response.Cookies.Delete("qg_oidc_state");
         HttpContext.Response.Cookies.Delete("qg_oidc_nonce");
         HttpContext.Response.Cookies.Delete("qg_oidc_return");
 
-        Nav.NavigateTo(returnUrl, forceLoad: true);
+        RedirectManager.RedirectTo(returnUrl);
     }
 }

@@ -1,4 +1,9 @@
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 
 namespace DbAccessManager.Services;
 
@@ -88,4 +93,64 @@ public sealed class OidcService(
             return (false, $"Failed to reach OIDC discovery endpoint: {ex.Message}");
         }
     }
+
+  public sealed record IdTokenValidationResult(bool Success, ClaimsPrincipal? Principal, string? Error);
+
+  public async Task<IdTokenValidationResult> ValidateIdTokenAsync(
+      string idToken,
+      string authority,
+      string clientId,
+      string expectedNonce,
+      CancellationToken ct = default)
+  {
+      if (string.IsNullOrWhiteSpace(idToken))
+          return new IdTokenValidationResult(false, null, "Missing id_token.");
+      if (string.IsNullOrWhiteSpace(authority) || string.IsNullOrWhiteSpace(clientId))
+          return new IdTokenValidationResult(false, null, "OIDC is not fully configured.");
+      if (string.IsNullOrWhiteSpace(expectedNonce))
+          return new IdTokenValidationResult(false, null, "Missing OIDC nonce session.");
+
+      var metadataAddress = $"{authority.TrimEnd('/')}/.well-known/openid-configuration";
+      try
+      {
+          var http = httpClientFactory.CreateClient("OidcDiscovery");
+          http.Timeout = TimeSpan.FromSeconds(15);
+          var retriever = new HttpDocumentRetriever(http) { RequireHttps = metadataAddress.StartsWith("https://", StringComparison.OrdinalIgnoreCase) };
+          var configManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+              metadataAddress,
+              new OpenIdConnectConfigurationRetriever(),
+              retriever);
+
+          var oidcConfig = await configManager.GetConfigurationAsync(ct);
+          var validationParameters = new TokenValidationParameters
+          {
+              ValidIssuer = oidcConfig.Issuer,
+              ValidAudience = clientId,
+              ValidateIssuer = true,
+              ValidateAudience = true,
+              ValidateLifetime = true,
+              ValidateIssuerSigningKey = true,
+              IssuerSigningKeys = oidcConfig.SigningKeys,
+              ClockSkew = TimeSpan.FromMinutes(2)
+          };
+
+          var handler = new JwtSecurityTokenHandler();
+          handler.InboundClaimTypeMap.Clear();
+          var principal = handler.ValidateToken(idToken, validationParameters, out _);
+
+          var nonce = principal.FindFirst("nonce")?.Value;
+          if (string.IsNullOrWhiteSpace(nonce) || !string.Equals(nonce, expectedNonce, StringComparison.Ordinal))
+              return new IdTokenValidationResult(false, null, "OIDC nonce claim mismatch.");
+
+          return new IdTokenValidationResult(true, principal, null);
+      }
+      catch (SecurityTokenException ex)
+      {
+          return new IdTokenValidationResult(false, null, $"ID token validation failed: {ex.Message}");
+      }
+      catch (Exception ex)
+      {
+          return new IdTokenValidationResult(false, null, $"OIDC configuration error: {ex.Message}");
+      }
+  }
 }
