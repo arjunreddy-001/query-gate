@@ -1,0 +1,103 @@
+@using System.Globalization
+
+<div class="chart-wrap">
+    @if (Data.Count == 0 || Data.All(d => d.Total == 0))
+    {
+        <div class="chart-empty">
+            <Icon Name="bar-chart" />
+            <span>@EmptyText</span>
+        </div>
+    }
+    else
+    {
+        var maxVal = Math.Max(1, Data.Max(d => d.Total));
+        var vbWidth = 560.0;
+        var vbHeight = (double)Height;
+        var padTop = 10.0;
+        var padBottom = 22.0;
+        var padLeft = 28.0;
+        var padRight = 8.0;
+        var plotW = vbWidth - padLeft - padRight;
+        var plotH = vbHeight - padTop - padBottom;
+        var count = Data.Count;
+        var slotW = plotW / count;
+        var barW = Math.Clamp(slotW * 0.62, 6.0, 28.0);
+        var labelEvery = count <= 10 ? 1 : count <= 16 ? 2 : 5;
+
+        <svg class="chart-svg" viewBox="0 0 @Fmt(vbWidth) @Fmt(vbHeight)" role="img" aria-label="@AriaLabel" preserveAspectRatio="none">
+            @for (var step = 0; step <= 2; step++)
+            {
+                var ratio = step / 2.0;
+                var y = padTop + plotH * (1.0 - ratio);
+                var tickVal = (int)Math.Round(maxVal * ratio);
+                <line x1="@Fmt(padLeft)" y1="@Fmt(y)" x2="@Fmt(vbWidth - padRight)" y2="@Fmt(y)" class="chart-grid" />
+                @SvgText(padLeft - 4, y + 3, "end", tickVal.ToString(CultureInfo.InvariantCulture))
+            }
+
+            @for (var i = 0; i < count; i++)
+            {
+                var p = Data[i];
+                var x = padLeft + i * slotW + (slotW - barW) / 2.0;
+                var hOk = p.SuccessCount > 0 ? Math.Max(2.0, (p.SuccessCount / (double)maxVal) * plotH) : 0.0;
+                var hDen = p.DeniedCount > 0 ? Math.Max(2.0, (p.DeniedCount / (double)maxVal) * plotH) : 0.0;
+                var hErr = p.ErrorCount > 0 ? Math.Max(2.0, (p.ErrorCount / (double)maxVal) * plotH) : 0.0;
+
+                var sumH = hOk + hDen + hErr;
+                if (sumH > plotH && sumH > 0)
+                {
+                    var scale = plotH / sumH;
+                    hOk *= scale;
+                    hDen *= scale;
+                    hErr *= scale;
+                }
+
+                var yCursor = padTop + plotH;
+                var tip = $"{p.Date:MMM dd}: {p.Total} total ({p.SuccessCount} ok, {p.DeniedCount} denied, {p.ErrorCount} failed), avg {p.AvgLatencyMs} ms";
+
+                <g class="chart-bar-group">
+                    <title>@tip</title>
+                    <rect x="@Fmt(x)" y="@Fmt(padTop)" width="@Fmt(barW)" height="@Fmt(plotH)" fill="transparent" />
+                    @if (hOk > 0)
+                    {
+                        yCursor -= hOk;
+                        <rect x="@Fmt(x)" y="@Fmt(yCursor)" width="@Fmt(barW)" height="@Fmt(hOk)" rx="2" class="chart-bar-ok" />
+                    }
+                    @if (hDen > 0)
+                    {
+                        yCursor -= hDen;
+                        <rect x="@Fmt(x)" y="@Fmt(yCursor)" width="@Fmt(barW)" height="@Fmt(hDen)" rx="2" class="chart-bar-warn" />
+                    }
+                    @if (hErr > 0)
+                    {
+                        yCursor -= hErr;
+                        <rect x="@Fmt(x)" y="@Fmt(yCursor)" width="@Fmt(barW)" height="@Fmt(hErr)" rx="2" class="chart-bar-bad" />
+                    }
+                </g>
+
+                @if (i % labelEvery == 0 || i == count - 1)
+                {
+                    var lx = x + barW / 2.0;
+                    @SvgText(lx, vbHeight - 5, "middle", p.Date.ToString("MM/dd", CultureInfo.InvariantCulture))
+                }
+            }
+        </svg>
+
+        <div class="chart-legend">
+            <span><i class="legend-dot ok"></i>Success (@Data.Sum(d => d.SuccessCount))</span>
+            <span><i class="legend-dot warn"></i>Denied (@Data.Sum(d => d.DeniedCount))</span>
+            <span><i class="legend-dot bad"></i>Failed (@Data.Sum(d => d.ErrorCount))</span>
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<DailyTrendPoint> Data { get; set; } = [];
+    [Parameter] public string EmptyText { get; set; } = "No execution activity in this window.";
+    [Parameter] public string AriaLabel { get; set; } = "Daily execution trend";
+    [Parameter] public int Height { get; set; } = 136;
+
+    private static string Fmt(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private static MarkupString SvgText(double x, double y, string anchor, string label) =>
+        new($"<text x=\"{Fmt(x)}\" y=\"{Fmt(y)}\" text-anchor=\"{anchor}\" class=\"chart-axis-text\">{System.Net.WebUtility.HtmlEncode(label)}</text>");
+}

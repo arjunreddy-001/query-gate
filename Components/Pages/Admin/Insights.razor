@@ -1,0 +1,375 @@
+@page "/admin/insights"
+@attribute [Authorize(Policy = "AuditAccess")]
+@inherits PageBase
+@inject InsightsService InsightsSvc
+@inject AuditService AuditSvc
+
+<PageTitle>Workspace Insights · Query Gate</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Workspace Insights</h1>
+        <p>Execution volume, latency, denial hotspots, PII masking, and access hygiene for this workspace.</p>
+    </div>
+    <div class="actions">
+        <div class="seg-group" role="group" aria-label="Timeframe">
+            @foreach (var dOpt in new[] { 1, 7, 14, 30 })
+            {
+                <button type="button" class="seg-btn @(windowDays == dOpt ? "active" : "")" @onclick="() => ChangeWindowAsync(dOpt)">
+                    @(dOpt == 1 ? "24h" : $"{dOpt}d")
+                </button>
+            }
+        </div>
+        <button class="btn btn-sm" type="button" disabled="@loading" @onclick="() => LoadAsync(bypassCache: true)">
+            <Icon Name="refresh" />Refresh
+        </button>
+        <button class="btn btn-sm" type="button" disabled="@(data is null)" @onclick="ExportSummaryCsvAsync">
+            <Icon Name="download" />Export CSV
+        </button>
+    </div>
+</div>
+
+@if (!ready || data is null)
+{
+    <div class="card"><div class="empty"><span class="spinner"></span><div>Loading workspace insights...</div></div></div>
+}
+else
+{
+    <div class="insights-kpi-grid">
+        <div class="card stat">
+            <div class="label">Executions (@(windowDays == 1 ? "24h" : $"{windowDays}d"))</div>
+            <div class="value">@data.Executions.Total.ToString("N0")</div>
+            <div class="hint">@data.Executions.Last24h.ToString("N0") in last 24h · @data.Executions.TotalRows.ToString("N0") rows</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Success Rate</div>
+            <div class="value">@data.Executions.SuccessRate%</div>
+            <div class="hint">@data.Executions.DeniedCount denied · @data.Executions.ErrorCount failed/timeout</div>
+        </div>
+        <div class="card stat">
+            <div class="label">P95 Latency</div>
+            <div class="value">@data.Executions.P95LatencyMs ms</div>
+            <div class="hint">avg @data.Executions.AvgLatencyMs ms across completed runs</div>
+        </div>
+        <div class="card stat">
+            <div class="label">PII Masking &amp; Exports</div>
+            <div class="value">@data.MaskedQueryCount</div>
+            <div class="hint">masked runs · @data.ExportCount successful exports</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Pending Approvals</div>
+            <div class="value">@data.ApprovalSla.TotalPending</div>
+            <div class="hint">
+                @(data.ApprovalSla.OldestPendingHours.HasValue
+                    ? $"oldest waiting {data.ApprovalSla.OldestPendingHours:0.#}h"
+                    : "queue is clear")
+            </div>
+        </div>
+    </div>
+
+    <div class="insights-section-grid">
+        <div class="card">
+            <div class="card-head">
+                <h2>Execution &amp; Security Trend</h2>
+                <div class="actions">
+                    <a class="btn btn-sm" href="admin/audit"><Icon Name="list" />Audit logs</a>
+                </div>
+            </div>
+            <div class="card-pad stack" style="gap:14px">
+                <BarTrendChart Data="@data.DailyTrend"
+                               Height="150"
+                               EmptyText="No query or script executions recorded in this window."
+                               AriaLabel="Workspace daily execution trend" />
+                <div>
+                    <div class="insight-subhead">Outcome Distribution</div>
+                    <RatioBar Segments="@data.OutcomeBreakdown" EmptyText="No outcomes to compare." AriaLabel="Execution outcome breakdown" />
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <h2>Target Health &amp; Errors</h2>
+                <div class="actions">
+                    <a class="btn btn-sm" href="admin/databases"><Icon Name="db" />Databases</a>
+                    @if (IsAdmin)
+                    {
+                        <a class="btn btn-sm" href="admin/logs"><Icon Name="activity" />App logs</a>
+                    }
+                </div>
+            </div>
+            <div class="card-pad stack" style="gap:12px">
+                <div class="grid g3" style="gap:10px">
+                    <div class="insight-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+                        <span class="faint small">Online Targets</span>
+                        <b class="latency-ok" style="font-size:1.25rem">@data.OnlineDatabases</b>
+                    </div>
+                    <div class="insight-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+                        <span class="faint small">Offline Targets</span>
+                        <b class="@(data.OfflineDatabases > 0 ? "latency-bad" : "")" style="font-size:1.25rem">@data.OfflineDatabases</b>
+                    </div>
+                    <div class="insight-list-row" style="flex-direction:column;align-items:flex-start;gap:2px">
+                        <span class="faint small">App Errors (24h)</span>
+                        <b class="@(data.AppErrors24h > 0 ? "latency-bad" : "")" style="font-size:1.25rem">@data.AppErrors24h</b>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="insight-subhead">High-Risk Permission Exposure</div>
+                    <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+                        <span class="badge @(data.HighRiskExposure.UnmaskGrants > 0 ? "warn" : "")">UNMASK: @data.HighRiskExposure.UnmaskGrants</span>
+                        <span class="badge @(data.HighRiskExposure.DynamicSqlGrants > 0 ? "warn" : "")">Dynamic SQL: @data.HighRiskExposure.DynamicSqlGrants</span>
+                        <span class="badge @(data.HighRiskExposure.LinkedServerGrants > 0 ? "warn" : "")">Linked Server: @data.HighRiskExposure.LinkedServerGrants</span>
+                        <span class="badge @(data.HighRiskExposure.XpCmdShellGrants > 0 ? "bad" : "")">xp_cmdshell: @data.HighRiskExposure.XpCmdShellGrants</span>
+                        <span class="badge @(data.HighRiskExposure.DestructiveDdlGrants > 0 ? "warn" : "")">DROP / TRUNCATE: @data.HighRiskExposure.DestructiveDdlGrants</span>
+                    </div>
+                    <div class="faint small" style="margin-top:6px">
+                        @data.HighRiskExposure.ExpiringWithin48hGrants temporary grant(s) expiring within 48 hours.
+                        <a href="admin/matrix" style="margin-left:6px">Review access matrix</a>
+                    </div>
+                </div>
+
+                <div>
+                    <div class="insight-subhead">User &amp; Queue Hygiene</div>
+                    <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+                        <span class="badge ok">Active users: @data.UserHygiene.ActiveUsers / @data.UserHygiene.TotalMembers</span>
+                        @if (data.UserHygiene.LockedUsers > 0)
+                        {
+                            <span class="badge bad">Locked: @data.UserHygiene.LockedUsers</span>
+                        }
+                        @if (data.UserHygiene.ExpiringWithin7dUsers > 0)
+                        {
+                            <span class="badge warn">Expiring &lt;7d: @data.UserHygiene.ExpiringWithin7dUsers</span>
+                        }
+                        @if (data.UserHygiene.MustChangePasswordUsers > 0)
+                        {
+                            <span class="badge info">Pending pwd change: @data.UserHygiene.MustChangePasswordUsers</span>
+                        }
+                        @if (data.ApprovalSla.ApprovedAwaitingRunScripts > 0)
+                        {
+                            <span class="badge info">Approved scripts waiting run: @data.ApprovalSla.ApprovedAwaitingRunScripts</span>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="insights-section-grid">
+        <div class="card">
+            <div class="card-head">
+                <h2>Top Active Users</h2>
+                @if (IsAdmin)
+                {
+                    <div class="actions"><a class="btn btn-sm" href="admin/users"><Icon Name="users" />Manage users</a></div>
+                }
+            </div>
+            @if (data.TopUsers.Count == 0)
+            {
+                <div class="empty"><Icon Name="users" /><div>No user query activity in this window.</div></div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>User</th>
+                                <th class="num">Runs</th>
+                                <th class="num">Success</th>
+                                <th class="num">Denied</th>
+                                <th class="num">Avg ms</th>
+                                <th>Last Run</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var u in data.TopUsers)
+                            {
+                                <tr>
+                                    <td><b>@u.UserDisplay</b></td>
+                                    <td class="num font-mono">@u.TotalQueries</td>
+                                    <td class="num"><span class="badge @(u.SuccessRate >= 85 ? "ok" : "warn")">@u.SuccessRate%</span></td>
+                                    <td class="num">
+                                        @if (u.DeniedCount > 0)
+                                        {
+                                            <span class="badge warn">@u.DeniedCount</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="faint">0</span>
+                                        }
+                                    </td>
+                                    <td class="num font-mono">@u.AvgLatencyMs</td>
+                                    <td class="small faint nowrap">@(u.LastExecutedAt.HasValue ? Ago(u.LastExecutedAt.Value) : "-")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <h2>Database Activity &amp; Hotspots</h2>
+                <div class="actions"><a class="btn btn-sm" href="admin/databases"><Icon Name="db" />Health view</a></div>
+            </div>
+            @if (data.DatabaseHotspots.Count == 0)
+            {
+                <div class="empty"><Icon Name="db" /><div>No databases registered in this workspace.</div></div>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Database</th>
+                                <th>Status</th>
+                                <th class="num">Runs</th>
+                                <th class="num">Blocked/Err %</th>
+                                <th class="num">P95 ms</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var d in data.DatabaseHotspots.Take(10))
+                            {
+                                <tr>
+                                    <td>
+                                        <b>@d.Name</b>
+                                        <div style="display:flex;gap:4px;margin-top:2px;flex-wrap:wrap">
+                                            <span class="badge @EnvClass(d.Environment)" style="font-size:10px;padding:0 5px">@d.Environment</span>
+                                            <span class="badge @DatabaseEngineInfo.GetBadgeClass(d.Engine)" style="font-size:10px;padding:0 5px">@DatabaseEngineInfo.GetDisplayName(d.Engine)</span>
+                                        </div>
+                                    </td>
+                                    <td>
+                                        @if (!d.IsActive)
+                                        {
+                                            <span class="badge">Disabled</span>
+                                        }
+                                        else if (d.IsOnline is true)
+                                        {
+                                            <span class="badge ok">Online · @d.HealthLatencyMs ms</span>
+                                        }
+                                        else if (d.IsOnline is false)
+                                        {
+                                            <span class="badge bad">Offline</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge warn">Pending</span>
+                                        }
+                                        @if (d.ActiveConnections.HasValue)
+                                        {
+                                            <div class="faint small">@d.ActiveConnections@(d.MaxConnections.HasValue ? $"/{d.MaxConnections}" : "") conn</div>
+                                        }
+                                    </td>
+                                    <td class="num font-mono">@d.QueryCount</td>
+                                    <td class="num">
+                                        <span class="badge @(d.ErrorRate >= 20 ? "bad" : d.ErrorRate > 0 ? "warn" : "ok")">@d.ErrorRate%</span>
+                                    </td>
+                                    <td class="num font-mono">@(d.P95LatencyMs > 0 ? d.P95LatencyMs.ToString() : "-")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h2>Denial Hotspots</h2>
+            <div class="actions">
+                @if (IsAdmin)
+                {
+                    <a class="btn btn-sm" href="admin/approvals"><Icon Name="check" />Approvals (@data.ApprovalSla.TotalPending)</a>
+                }
+            </div>
+        </div>
+        @if (data.DenialHotspots.Count == 0)
+        {
+            <div class="empty"><Icon Name="shield" /><div>No denied executions in this window.</div></div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>User</th>
+                            <th>Denial Reason</th>
+                            <th class="num">Attempts</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in data.DenialHotspots)
+                        {
+                            <tr>
+                                <td><b>@item.Subject</b></td>
+                                <td class="wrap small">@item.Detail</td>
+                                <td class="num"><span class="badge warn">@item.Count</span></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private AdminInsightsDto? data;
+    private int windowDays = 7;
+    private bool ready;
+    private bool loading;
+
+    protected override async Task OnLoadAsync()
+    {
+        await LoadAsync(bypassCache: false);
+        ready = true;
+    }
+
+    private async Task ChangeWindowAsync(int days)
+    {
+        windowDays = days;
+        await LoadAsync(bypassCache: false);
+    }
+
+    private async Task LoadAsync(bool bypassCache)
+    {
+        loading = true;
+        try
+        {
+            data = await InsightsSvc.GetAdminInsightsAsync(windowDays, bypassCache);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task ExportSummaryCsvAsync()
+    {
+        if (data is null) return;
+        string[] cols = ["Database", "Environment", "Engine", "Status", "Queries", "Denied", "Errors", "ErrorRatePct", "P95LatencyMs"];
+        var rows = data.DatabaseHotspots.Select(d => new object?[]
+        {
+            d.Name,
+            d.Environment,
+            DatabaseEngineInfo.GetDisplayName(d.Engine),
+            !d.IsActive ? "Disabled" : d.IsOnline == true ? "Online" : d.IsOnline == false ? "Offline" : "Pending",
+            d.QueryCount,
+            d.DeniedCount,
+            d.ErrorCount,
+            d.ErrorRate,
+            d.P95LatencyMs
+        }).ToList();
+
+        var csv = ExportFormatters.ToCsv(cols, rows);
+        await AuditSvc.TryWriteAsync(Me, "Export", "WorkspaceInsightsCsv", "Success", $"{rows.Count} databases ({windowDays}d)");
+        await DownloadFileAsync($"workspace-insights-{windowDays}d-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv", csv, ExportFormatters.CsvMimeType);
+        Say($"Exported {rows.Count} database insight row(s).");
+    }
+}

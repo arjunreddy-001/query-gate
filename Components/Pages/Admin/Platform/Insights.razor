@@ -1,0 +1,328 @@
+@page "/platform/insights"
+@attribute [Authorize(Roles = Roles.SuperAdmin)]
+@inherits PageBase
+@inject InsightsService InsightsSvc
+@inject AuditService AuditSvc
+
+<PageTitle>Platform Insights · Query Gate</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Platform Insights</h1>
+        <p>Cross-tenant execution analytics, engine distribution, quota saturation, and global health telemetry.</p>
+    </div>
+    <div class="actions">
+        <div class="seg-group" role="group" aria-label="Timeframe">
+            @foreach (var dOpt in new[] { 7, 14, 30 })
+            {
+                <button type="button" class="seg-btn @(windowDays == dOpt ? "active" : "")" @onclick="() => ChangeWindowAsync(dOpt)">@(dOpt)d</button>
+            }
+        </div>
+        <button class="btn btn-sm" type="button" disabled="@loading" @onclick="() => LoadAsync(bypassCache: true)">
+            <Icon Name="refresh" />Refresh
+        </button>
+        <button class="btn btn-sm" type="button" disabled="@(data is null)" @onclick="ExportPlatformCsvAsync">
+            <Icon Name="download" />Export CSV
+        </button>
+    </div>
+</div>
+
+@if (!ready || data is null)
+{
+    <div class="card"><div class="empty"><span class="spinner"></span><div>Loading platform insights...</div></div></div>
+}
+else
+{
+    <div class="insights-kpi-grid">
+        <div class="card stat">
+            <div class="label">Workspaces</div>
+            <div class="value">@data.ActiveWorkspaces / @data.TotalWorkspaces</div>
+            <div class="hint">@data.CustomDomainCount custom domain(s)</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Global Users</div>
+            <div class="value">@data.ActiveGlobalUsers / @data.TotalGlobalUsers</div>
+            <div class="hint">@data.SuperAdminCount SuperAdmin · @data.LockedGlobalUsers locked</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Databases Online</div>
+            <div class="value">@data.OnlineDatabases / @data.TotalDatabases</div>
+            <div class="hint">@data.OfflineDatabases offline · @data.DisabledDatabases disabled</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Global Executions (@(windowDays)d)</div>
+            <div class="value">@data.Executions.Total.ToString("N0")</div>
+            <div class="hint">@data.Executions.Last24h.ToString("N0") in 24h · @data.Executions.DenialRate% denied</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Platform Errors (24h)</div>
+            <div class="value">@data.GlobalAppErrors24h</div>
+            <div class="hint">P95 @data.Executions.P95LatencyMs ms · @(data.MaintenanceMode ? "Maintenance ON" : "Normal mode")</div>
+        </div>
+    </div>
+
+    <div class="insights-section-grid">
+        <div class="card">
+            <div class="card-head">
+                <h2>Global Execution Trend</h2>
+                <div class="actions">
+                    <a class="btn btn-sm" href="/platform/audit"><Icon Name="list" />Platform audit (@data.PlatformAuditEventsWindow)</a>
+                </div>
+            </div>
+            <div class="card-pad">
+                <BarTrendChart Data="@data.DailyTrend"
+                               Height="150"
+                               EmptyText="No cross-tenant executions recorded in this window."
+                               AriaLabel="Global platform daily execution trend" />
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <h2>Engine Mix &amp; Governance Posture</h2>
+                <div class="actions">
+                    <a class="btn btn-sm" href="/platform/health"><Icon Name="activity" />Platform health</a>
+                    <a class="btn btn-sm" href="/platform/settings"><Icon Name="cog" />Settings</a>
+                </div>
+            </div>
+            <div class="card-pad stack" style="gap:14px">
+                <div>
+                    <div class="insight-subhead">Database Engine Distribution</div>
+                    <RatioBar Segments="@data.EngineBreakdown" EmptyText="No managed databases registered yet." AriaLabel="Database engine distribution" />
+                </div>
+                <div>
+                    <div class="insight-subhead">Target Health Split</div>
+                    <RatioBar Segments="@HealthSegments" EmptyText="No databases registered." AriaLabel="Global database health split" />
+                </div>
+                <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+                    <span class="badge @(data.MaintenanceMode ? "warn" : "ok")">Maintenance: @(data.MaintenanceMode ? "Active" : "Off")</span>
+                    <span class="badge @(data.DomainAllowlistEnforced ? "brand" : "")">Domain Allowlist: @(data.DomainAllowlistEnforced ? "Enforced" : "Open")</span>
+                    <span class="badge">Avg Latency: @data.Executions.AvgLatencyMs ms</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (data.Alerts.Count > 0)
+    {
+        <div class="card" style="margin-bottom:16px">
+            <div class="card-head">
+                <h2>Attention Required (@data.Alerts.Count)</h2>
+                <div class="actions"><a class="btn btn-sm" href="/platform/tenants"><Icon Name="grid" />Manage workspaces</a></div>
+            </div>
+            <div class="card-pad insight-list">
+                @foreach (var alert in data.Alerts)
+                {
+                    <div class="insight-list-row">
+                        <div>
+                            <div class="row-inline" style="gap:6px">
+                                <span class="badge @alert.Severity">@alert.Title</span>
+                                <b>@alert.TenantName</b>
+                                <code class="small">/t/@alert.TenantSlug</code>
+                            </div>
+                            <div class="small muted" style="margin-top:3px">@alert.Detail</div>
+                        </div>
+                        <a class="btn btn-sm" href="@alert.ActionUrl" rel="external">Inspect</a>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <div class="card">
+        <div class="card-head">
+            <h2>Workspace Analytics (@FilteredWorkspaces.Count)</h2>
+            <div class="actions" style="gap:8px">
+                <input type="search" placeholder="Search workspace..." @bind="search" @bind:event="oninput" style="width:190px" />
+                <select @bind="filterMode">
+                    <option value="All">All workspaces</option>
+                    <option value="Active">Active only</option>
+                    <option value="Issues">With issues</option>
+                    <option value="Quota">Near quota (&gt;= 80%)</option>
+                </select>
+            </div>
+        </div>
+        @if (FilteredWorkspaces.Count == 0)
+        {
+            <div class="empty"><Icon Name="grid" /><div>No workspaces match your filter.</div></div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Workspace</th>
+                            <th>Status</th>
+                            <th>Databases</th>
+                            <th>Members</th>
+                            <th class="num">Queries (@(windowDays)d)</th>
+                            <th class="num">Denial %</th>
+                            <th class="num">P95 ms</th>
+                            <th class="num">Pending</th>
+                            <th class="num">Errors (24h)</th>
+                            <th>Last Active</th>
+                            <th class="right">Open</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var w in FilteredWorkspaces)
+                        {
+                            var dbPct = QuotaPct(w.TotalDbs, w.MaxDatabases);
+                            var userPct = QuotaPct(w.MemberCount, w.MaxUsers);
+                            <tr>
+                                <td>
+                                    <b>@w.Name</b>
+                                    <div class="faint small">
+                                        <code>/t/@w.Slug</code>
+                                        @if (!string.IsNullOrWhiteSpace(w.Plan))
+                                        {
+                                            <span style="margin-left:6px">· @w.Plan</span>
+                                        }
+                                    </div>
+                                </td>
+                                <td><span class="badge @(w.IsActive ? "ok" : "bad")">@(w.IsActive ? "Active" : "Disabled")</span></td>
+                                <td>
+                                    <span class="badge @(w.OfflineDbs > 0 ? "bad" : w.TotalDbs > 0 ? "ok" : "")">@w.OnlineDbs/@w.TotalDbs</span>
+                                    <span class="faint small">/ @(w.MaxDatabases?.ToString() ?? "unlimited")</span>
+                                    @if (dbPct.HasValue)
+                                    {
+                                        <div class="quota-meter"><div class="quota-meter-fill @(dbPct >= 95 ? "bad" : dbPct >= 80 ? "warn" : "")" style="width:@(Math.Min(100, dbPct.Value))%"></div></div>
+                                    }
+                                </td>
+                                <td>
+                                    <b>@w.MemberCount</b>
+                                    <span class="faint small">/ @(w.MaxUsers?.ToString() ?? "unlimited")</span>
+                                    @if (userPct.HasValue)
+                                    {
+                                        <div class="quota-meter"><div class="quota-meter-fill @(userPct >= 95 ? "bad" : userPct >= 80 ? "warn" : "")" style="width:@(Math.Min(100, userPct.Value))%"></div></div>
+                                    }
+                                </td>
+                                <td class="num font-mono">@w.QueryCount.ToString("N0")</td>
+                                <td class="num"><span class="badge @(w.DenialRate >= 20 ? "warn" : "")">@w.DenialRate%</span></td>
+                                <td class="num font-mono">@(w.P95LatencyMs > 0 ? w.P95LatencyMs.ToString() : "-")</td>
+                                <td class="num">
+                                    @if (w.PendingApprovals > 0)
+                                    {
+                                        <span class="badge info">@w.PendingApprovals</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="faint">0</span>
+                                    }
+                                </td>
+                                <td class="num">
+                                    <span class="badge @(w.Errors24h > 0 ? "bad" : "ok")">@w.Errors24h</span>
+                                </td>
+                                <td class="small faint nowrap">@(w.LastActivityAt.HasValue ? Ago(w.LastActivityAt.Value) : "-")</td>
+                                <td class="right"><a class="btn btn-sm" href="/t/@w.Slug/dashboard" target="_blank" rel="external">Open</a></td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    private PlatformInsightsDto? data;
+    private int windowDays = 7;
+    private string search = "";
+    private string filterMode = "All";
+    private bool ready;
+    private bool loading;
+
+    private IReadOnlyList<BreakdownSegment> HealthSegments => data is null
+        ? []
+        : [
+            new("Online", data.OnlineDatabases, "ok"),
+            new("Offline", data.OfflineDatabases, "bad"),
+            new("Disabled", data.DisabledDatabases, "muted")
+        ];
+
+    private List<WorkspaceInsightRow> FilteredWorkspaces
+    {
+        get
+        {
+            if (data is null) return [];
+            return data.Workspaces.Where(w =>
+            {
+                if (filterMode == "Active" && !w.IsActive) return false;
+                if (filterMode == "Issues" && w.OfflineDbs == 0 && w.Errors24h == 0 && w.ErrorCount == 0) return false;
+                if (filterMode == "Quota")
+                {
+                    var dbPct = QuotaPct(w.TotalDbs, w.MaxDatabases) ?? 0;
+                    var uPct = QuotaPct(w.MemberCount, w.MaxUsers) ?? 0;
+                    if (dbPct < 80 && uPct < 80) return false;
+                }
+                if (!string.IsNullOrWhiteSpace(search))
+                {
+                    var q = search.Trim();
+                    return w.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                           w.Slug.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                           (w.Plan?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false);
+                }
+                return true;
+            }).ToList();
+        }
+    }
+
+    protected override async Task OnLoadAsync()
+    {
+        await LoadAsync(bypassCache: false);
+        ready = true;
+    }
+
+    private async Task ChangeWindowAsync(int days)
+    {
+        windowDays = days;
+        await LoadAsync(bypassCache: false);
+    }
+
+    private async Task LoadAsync(bool bypassCache)
+    {
+        loading = true;
+        try
+        {
+            data = await InsightsSvc.GetPlatformInsightsAsync(windowDays, bypassCache);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private static int? QuotaPct(int used, int? max) =>
+        max is > 0 ? (int)Math.Round(used * 100.0 / max.Value) : null;
+
+    private async Task ExportPlatformCsvAsync()
+    {
+        if (data is null) return;
+        string[] cols = ["Workspace", "Slug", "Plan", "Active", "OnlineDbs", "TotalDbs", "MaxDatabases", "Members", "MaxUsers", "Queries", "Denied", "Errors", "DenialRatePct", "P95LatencyMs", "PendingApprovals", "Errors24h"];
+        var rows = data.Workspaces.Select(w => new object?[]
+        {
+            w.Name,
+            w.Slug,
+            w.Plan ?? "-",
+            w.IsActive,
+            w.OnlineDbs,
+            w.TotalDbs,
+            w.MaxDatabases?.ToString() ?? "unlimited",
+            w.MemberCount,
+            w.MaxUsers?.ToString() ?? "unlimited",
+            w.QueryCount,
+            w.DeniedCount,
+            w.ErrorCount,
+            w.DenialRate,
+            w.P95LatencyMs,
+            w.PendingApprovals,
+            w.Errors24h
+        }).ToList();
+
+        var csv = ExportFormatters.ToCsv(cols, rows);
+        await AuditSvc.TryWriteAsync(Me with { TenantId = WellKnownTenants.Platform }, "Export", "PlatformInsightsCsv", "Success", $"{rows.Count} workspaces ({windowDays}d)");
+        await DownloadFileAsync($"platform-insights-{windowDays}d-{DateTime.UtcNow:yyyyMMdd-HHmm}.csv", csv, ExportFormatters.CsvMimeType);
+        Say($"Exported {rows.Count} workspace insight row(s).");
+    }
+}

@@ -189,6 +189,7 @@ builder.Services.AddScoped<CircuitHandler, ClientInfoCircuitHandler>();
 builder.Services.AddScoped<ToastService>();
 builder.Services.AddHostedService<MaintenanceWorker>();
 builder.Services.AddSingleton<HealthMonitorService>();
+builder.Services.AddSingleton<InsightsService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HealthMonitorService>());
 
 var app = builder.Build();

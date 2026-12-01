@@ -53,6 +53,7 @@
                 }
                 @if (isAdmin || isAuditor)
                 {
+                    <NavLink class="nav-item" href="admin/insights"><Icon Name="bar-chart" /><span class="lbl">Insights</span></NavLink>
                     <NavLink class="nav-item" href="admin/matrix"><Icon Name="grid" /><span class="lbl">Access matrix</span></NavLink>
                     <NavLink class="nav-item" href="admin/audit"><Icon Name="list" /><span class="lbl">Audit logs</span></NavLink>
                 }
@@ -66,6 +67,7 @@
             @if (isSuperAdmin)
             {
                 <div class="nav-section">Platform</div>
+                <NavLink class="nav-item" href="platform/insights" rel="external"><Icon Name="bar-chart" /><span class="lbl">Platform insights</span></NavLink>
                 <NavLink class="nav-item" href="platform/tenants" rel="external"><Icon Name="grid" /><span class="lbl">Workspaces</span></NavLink>
                 <NavLink class="nav-item" href="platform/operators" rel="external"><Icon Name="shield" /><span class="lbl">Operators</span></NavLink>
                 <NavLink class="nav-item" href="platform/health" rel="external"><Icon Name="activity" /><span class="lbl">Platform health</span></NavLink>

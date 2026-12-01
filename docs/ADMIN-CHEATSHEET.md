@@ -58,6 +58,8 @@ Initial default grants added at registration (configurable under Permissions):
 | Configure Enterprise SSO / OIDC        | Settings → SSO & OIDC   | Enter authority URL, client ID, secret, test discovery (pre-authorize users in Users first)                   |
 | Time-boxed access                      | Permissions → Add grant | Set start and end times                                                                                       |
 | Review who can do what                 | Access matrix           | Pick a database, then **Export CSV**                                                                          |
+| Review workspace insights              | Insights                | Check query trends, P95 latency, PII masking counts, denial hotspots, and high-risk exposure (`/admin/insights`) |
+| Review cross-tenant analytics          | Platform insights       | SuperAdmin only: compare workspace activity, engine mix, quotas, and alerts (`/platform/insights`)            |
 | Investigate activity                   | Audit log               | Filter by user, outcome or date, expand **SQL**, **Export CSV**                                               |
 | Trace a user error                     | Application logs        | Paste the correlation ID the user reports                                                                     |
 
@@ -98,7 +100,7 @@ The Settings page is organized into seven tabs: **General & Limits**, **Email & 
 | ---------------------------------------------------------- | :---: | :-----: | :----------------: |
 | Approvals, Users, Permissions, Logs, Settings              |   ✔   |         |                    |
 | Databases (management / health monitoring)                 |   ✔   | Config  |       Config       |
-| Audit log, Access matrix                                   |   ✔   |    ✔    |                    |
+| Audit log, Access matrix, Insights                         |   ✔   |    ✔    |                    |
 | Query workspace, My access, Script requests, Notifications |   ✔   |    ✔    |         ✔          |
 
 Audit and Access matrix access is configurable per role; Databases access defaults to Admin and SuperAdmin and can be extended to additional roles in read-only monitoring mode via the HealthVisibleRoles setting; the Auditor column describes the initial configuration.

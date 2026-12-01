@@ -2,6 +2,7 @@
 @attribute [Authorize]
 @inherits PageBase
 @inject PermissionService Permissions
+@inject InsightsService InsightsSvc
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NotificationService Notifications
 @using Microsoft.EntityFrameworkCore
@@ -15,8 +16,23 @@
 
 <div class="dashboard-page">
     <div class="hero">
-        <h1>@Greeting(), @firstName</h1>
-        <p>@(databases.Count == 0 ? "You don't have access to any databases yet." : $"You can work with {databases.Count} database{(databases.Count == 1 ? "" : "s")} right now.")</p>
+        <div class="dashboard-hero-row">
+            <div>
+                <h1>@Greeting(), @firstName</h1>
+                <p>@(databases.Count == 0 ? "You don't have access to any databases yet." : $"You can work with {databases.Count} database{(databases.Count == 1 ? "" : "s")} right now.")</p>
+            </div>
+            <div class="dashboard-hero-controls">
+                <div class="seg-group" role="group" aria-label="Insights time window">
+                    @foreach (var dOpt in new[] { 7, 14, 30 })
+                    {
+                        <button type="button" class="seg-btn @(windowDays == dOpt ? "active" : "")" @onclick="() => ChangeWindowAsync(dOpt)">@(dOpt)d</button>
+                    }
+                </div>
+                <button type="button" class="btn btn-sm" @onclick="() => LoadDashboardAsync(bypassCache: true)" title="Refresh dashboard insights">
+                    <Icon Name="refresh" />Refresh
+                </button>
+            </div>
+        </div>
         <div class="hero-actions">
             @if (databases.Count > 0)
             {
@@ -30,6 +46,10 @@
             {
                 <a class="btn" href="admin/approvals"><Icon Name="check" />Review @pendingApprovals pending approval@(pendingApprovals == 1 ? "" : "s")</a>
             }
+            @if (IsAdmin)
+            {
+                <a class="btn" href="admin/insights"><Icon Name="bar-chart" />Workspace insights</a>
+            }
         </div>
     </div>
 
@@ -37,66 +57,279 @@
     {
         <div class="alert warn" role="alert" style="margin-bottom:0">
             <Icon Name="clock" /> You have <strong>@expiring temporary grant@(expiring == 1 ? "" : "s")</strong> expiring within the next 24 hours.
+            <a href="access" style="margin-left:8px;font-weight:600">Review grants</a>
         </div>
     }
 
     <div class="grid g4 dashboard-stats">
-        <div class="card stat"><div class="label">Databases</div><div class="value">@databases.Count</div><div class="hint">available to you</div></div>
-        <div class="card stat"><div class="label">Temporary grants</div><div class="value">@activeGrants</div><div class="hint">@(expiring > 0 ? $"{expiring} expiring soon" : "active now")</div></div>
-        <div class="card stat"><div class="label">My open requests</div><div class="value">@openRequests</div><div class="hint">awaiting review</div></div>
-        <div class="card stat"><div class="label">@(IsAdmin ? "To approve" : "Unread")</div><div class="value">@(IsAdmin ? pendingApprovals : unread)</div><div class="hint">@(IsAdmin ? "pending requests" : "notifications")</div></div>
+        <div class="card stat">
+            <div class="label">Databases</div>
+            <div class="value">@databases.Count</div>
+            <div class="hint">@GetDbCapabilityHint()</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Queries run (@(windowDays)d)</div>
+            <div class="value">@(insights?.Executions.Total ?? 0)</div>
+            <div class="hint">@GetExecutionHint()</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Temporary grants</div>
+            <div class="value">@activeGrants</div>
+            <div class="hint">@(expiring > 0 ? $"{expiring} expiring within 24h" : "active now")</div>
+        </div>
+        <div class="card stat">
+            <div class="label">@(IsAdmin ? "To approve" : "My open requests")</div>
+            <div class="value">@(IsAdmin ? pendingApprovals : openRequests)</div>
+            <div class="hint">@(IsAdmin ? $"{openRequests} own · {unread} unread" : $"{unread} unread notification{(unread == 1 ? "" : "s")}")</div>
+        </div>
     </div>
 
     <div class="split dashboard-split">
-        <div class="card dashboard-card">
-            <div class="card-head"><h2>Your databases</h2><div class="actions"><a class="btn btn-sm" href="access"><Icon Name="key" />Request access</a></div></div>
-            @if (databases.Count == 0)
-            {
-                <div class="empty">
-                    <Icon Name="inbox" />
-                    <div>No databases yet.</div>
-                    <a class="btn btn-primary btn-sm" href="access" style="margin-top:12px"><Icon Name="key" />Request access</a>
+        <div class="dashboard-left-col">
+            <div class="card dashboard-insight-card">
+                <div class="card-head">
+                    <h2>My query activity (@(windowDays)d)</h2>
+                    <div class="actions">
+                        @if (insights is not null && insights.Executions.Total > 0)
+                        {
+                            <span class="badge @(insights.Executions.DenialRate >= 20 ? "warn" : "ok")">@insights.Executions.SuccessRate% success</span>
+                            <span class="badge">P95 @insights.Executions.P95LatencyMs ms</span>
+                            <span class="faint small">@insights.Executions.TotalRows.ToString("N0") rows</span>
+                        }
+                        else
+                        {
+                            <span class="faint small">@((insights?.PersonalSavedQueries ?? 0)) saved · @((insights?.SharedSavedQueries ?? 0)) shared</span>
+                        }
+                    </div>
                 </div>
-            }
-            else
-            {
-                <div class="table-wrap dashboard-table-wrap">
-                    <table>
-                        <thead><tr><th>Name</th><th>Engine</th><th>Environment</th><th>Description</th><th></th></tr></thead>
-                        <tbody>
-                            @foreach (var d in databases)
-                            {
-                                <tr>
-                                    <td><b>@d.Name</b></td>
-                                    <td><span class="badge @DatabaseEngineInfo.GetBadgeClass(d.Engine)">@DatabaseEngineInfo.GetDisplayName(d.Engine)</span></td>
-                                    <td><span class="badge @EnvClass(d.Environment)">@d.Environment</span></td>
-                                    <td class="muted">@d.Description</td>
-                                    <td class="right"><a class="btn btn-sm btn-primary" href="query?db=@d.Id"><Icon Name="terminal" />Open</a></td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
+                <div class="dashboard-chart-body">
+                    <BarTrendChart Data="@(insights?.DailyTrend ?? [])"
+                                   Height="88"
+                                   EmptyText="Run queries in the workspace to track your daily volume and latency."
+                                   AriaLabel="Personal query activity chart" />
                 </div>
-            }
+            </div>
+
+            <div class="card dashboard-card dashboard-db-card">
+                <div class="card-head">
+                    <h2>Your databases (@FilteredDatabases.Count)</h2>
+                    <div class="actions">
+                        @if (databases.Count > 4)
+                        {
+                            <input type="search" class="dashboard-filter-input" placeholder="Filter databases..." @bind="dbSearch" @bind:event="oninput" />
+                        }
+                        <a class="btn btn-sm" href="access"><Icon Name="key" />Request access</a>
+                    </div>
+                </div>
+                @if (databases.Count == 0)
+                {
+                    <div class="empty">
+                        <Icon Name="inbox" />
+                        <div>No databases yet.</div>
+                        <a class="btn btn-primary btn-sm" href="access" style="margin-top:12px"><Icon Name="key" />Request access</a>
+                    </div>
+                }
+                else if (FilteredDatabases.Count == 0)
+                {
+                    <div class="empty">
+                        <Icon Name="search" />
+                        <div>No databases match "@dbSearch".</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-wrap dashboard-table-wrap">
+                        <table>
+                            <thead><tr><th>Name</th><th>Engine</th><th>Environment</th><th>Access</th><th></th></tr></thead>
+                            <tbody>
+                                @foreach (var d in FilteredDatabases)
+                                {
+                                    var meta = accessLookup.GetValueOrDefault(d.Id);
+                                    <tr>
+                                        <td>
+                                            <div class="row-inline" style="gap:6px">
+                                                @if (meta?.IsOnline is true)
+                                                {
+                                                    <span class="health-dot ok" title="Online (@meta.HealthLatencyMs ms)"></span>
+                                                }
+                                                else if (meta?.IsOnline is false)
+                                                {
+                                                    <span class="health-dot bad" title="Offline or unreachable"></span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="health-dot muted" title="Health pending"></span>
+                                                }
+                                                <b>@d.Name</b>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(d.Description))
+                                            {
+                                                <div class="faint small">@d.Description</div>
+                                            }
+                                        </td>
+                                        <td><span class="badge @DatabaseEngineInfo.GetBadgeClass(d.Engine)">@DatabaseEngineInfo.GetDisplayName(d.Engine)</span></td>
+                                        <td><span class="badge @EnvClass(d.Environment)">@d.Environment</span></td>
+                                        <td>
+                                            @if (meta is not null)
+                                            {
+                                                <div class="row-inline" style="gap:4px">
+                                                    @if (meta.CanWrite)
+                                                    {
+                                                        <span class="badge warn" style="font-size:10px;padding:1px 6px">Read/Write</span>
+                                                    }
+                                                    else if (meta.CanRead)
+                                                    {
+                                                        <span class="badge ok" style="font-size:10px;padding:1px 6px">Read-only</span>
+                                                    }
+                                                    @if (meta.CanExport)
+                                                    {
+                                                        <span class="badge brand" style="font-size:10px;padding:1px 6px">Export</span>
+                                                    }
+                                                    @if (meta.CanUnmask)
+                                                    {
+                                                        <span class="badge bad" style="font-size:10px;padding:1px 6px">Unmask</span>
+                                                    }
+                                                </div>
+                                            }
+                                            else
+                                            {
+                                                <span class="faint small">-</span>
+                                            }
+                                        </td>
+                                        <td class="right"><a class="btn btn-sm btn-primary" href="query?db=@d.Id"><Icon Name="terminal" />Open</a></td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
         </div>
+
         <div class="card dashboard-card">
-            <div class="card-head"><h2>Recent activity</h2></div>
-            @if (recent.Count == 0)
+            <div class="card-head">
+                <div class="seg-group" role="tablist" aria-label="Activity and security insights">
+                    <button type="button" class="seg-btn @(rightTab == "activity" ? "active" : "")" @onclick='() => rightTab = "activity"'>Recent runs</button>
+                    <button type="button" class="seg-btn @(rightTab == "insights" ? "active" : "")" @onclick='() => rightTab = "insights"'>
+                        Insights &amp; grants
+                        @if (AlertIndicatorCount > 0)
+                        {
+                            <span class="seg-count">@AlertIndicatorCount</span>
+                        }
+                    </button>
+                </div>
+            </div>
+
+            @if (rightTab == "activity")
             {
-                <div class="empty"><Icon Name="clock" /><div>Nothing run yet.</div></div>
+                @if (recent.Count == 0)
+                {
+                    <div class="empty"><Icon Name="clock" /><div>Nothing run yet.</div></div>
+                }
+                else
+                {
+                    <div class="stack card-pad dashboard-activity-list">
+                        @foreach (var h in recent)
+                        {
+                            <div>
+                                <div class="row-inline" style="gap:6px">
+                                    <span class="badge @OutcomeClass(h.Outcome)">@h.Outcome</span>
+                                    @if (dbNameLookup.TryGetValue(h.DatabaseId, out var dbName))
+                                    {
+                                        <span class="badge" style="font-size:10px;padding:1px 6px">@dbName</span>
+                                    }
+                                    <span class="faint small">@Ago(h.ExecutedAt) · @h.DurationMs ms</span>
+                                    <a class="btn btn-sm btn-primary" href="query?history=@h.Id" style="margin-left:auto" title="Open this SQL in the query workspace"><Icon Name="play" />Re-run</a>
+                                </div>
+                                <div class="cell-sql" title="@h.SqlText">@TruncateSql(h.SqlText)</div>
+                            </div>
+                        }
+                    </div>
+                }
             }
             else
             {
-                <div class="stack card-pad dashboard-activity-list">
-                    @foreach (var h in recent)
+                <div class="stack card-pad dashboard-activity-list" style="gap:14px">
+                    <div>
+                        <div class="insight-subhead">Access posture</div>
+                        <RatioBar Segments="@CapabilitySegments" EmptyText="No database permissions assigned yet." AriaLabel="Database access capabilities" />
+                        <div class="faint small" style="margin-top:6px">
+                            Saved queries: <b>@(insights?.PersonalSavedQueries ?? 0)</b> personal · <b>@(insights?.SharedSavedQueries ?? 0)</b> team shared
+                        </div>
+                    </div>
+
+                    @if (insights is not null && insights.TopDatabases.Count > 0)
                     {
                         <div>
-                            <div class="row-inline"><span class="badge @OutcomeClass(h.Outcome)">@h.Outcome</span><span class="faint small">@Ago(h.ExecutedAt) · @h.DurationMs ms</span>
-                                <a class="btn btn-sm btn-primary" href="query?history=@h.Id" style="margin-left:auto" title="Open this SQL in the query workspace"><Icon Name="play" />Re-run</a>
+                            <div class="insight-subhead">Most queried (@(windowDays)d)</div>
+                            <div class="insight-list">
+                                @foreach (var top in insights.TopDatabases)
+                                {
+                                    <a class="insight-list-row" href="query?db=@top.DatabaseId">
+                                        <div>
+                                            <b>@top.Name</b>
+                                            <span class="badge @EnvClass(top.Environment)" style="font-size:10px;padding:0 5px;margin-left:4px">@top.Environment</span>
+                                        </div>
+                                        <div class="faint small nowrap">
+                                            @top.QueryCount runs · @top.AvgLatencyMs ms
+                                            @if (top.DeniedOrErrorCount > 0)
+                                            {
+                                                <span class="badge warn" style="font-size:10px;padding:0 5px;margin-left:4px">@top.DeniedOrErrorCount blocked/err</span>
+                                            }
+                                        </div>
+                                    </a>
+                                }
                             </div>
-                            <div class="cell-sql" title="@h.SqlText">@TruncateSql(h.SqlText)</div>
                         </div>
                     }
+
+                    <div>
+                        <div class="insight-subhead">Expiring temporary grants (next 7d)</div>
+                        @if (insights is null || insights.ExpiringGrants.Count == 0)
+                        {
+                            <div class="small muted">No grants expiring in the next 7 days.</div>
+                        }
+                        else
+                        {
+                            <div class="insight-list">
+                                @foreach (var g in insights.ExpiringGrants)
+                                {
+                                    <div class="insight-list-row">
+                                        <div>
+                                            <b>@g.DatabaseName</b> · <span class="badge @(g.ExpiringWithin24h ? "warn" : "brand")" style="font-size:10px;padding:0 5px">@Perm.Label(g.PermissionCode)</span>
+                                            <div class="faint small">Scope: @g.Scope</div>
+                                        </div>
+                                        <div class="right">
+                                            <span class="badge @(g.ExpiringWithin24h ? "warn" : "")" style="font-size:10px">@FormatTimeRemaining(g.EndsAt)</span>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+
+                    <div>
+                        <div class="insight-subhead">Recent blocked queries</div>
+                        @if (insights is null || insights.RecentDenials.Count == 0)
+                        {
+                            <div class="small muted">No blocked queries in the last @(windowDays) days.</div>
+                        }
+                        else
+                        {
+                            <div class="insight-list">
+                                @foreach (var d in insights.RecentDenials)
+                                {
+                                    <div class="insight-list-row" style="flex-direction:column;align-items:flex-start;gap:3px">
+                                        <div class="row-inline" style="width:100%;justify-content:space-between">
+                                            <b>@d.DatabaseName</b>
+                                            <span class="faint small">@Ago(d.Timestamp)</span>
+                                        </div>
+                                        <div class="small muted">@d.Reason</div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
                 </div>
             }
         </div>
@@ -105,30 +338,98 @@
 
 @code {
     private List<ManagedDatabase> databases = [];
+    private Dictionary<Guid, string> dbNameLookup = [];
+    private Dictionary<Guid, UserDatabaseAccessSummary> accessLookup = [];
     private List<QueryHistory> recent = [];
+    private UserInsightsDto? insights;
     private int activeGrants, expiring, openRequests, pendingApprovals, unread;
+    private int windowDays = 7;
     private string firstName = "";
+    private string dbSearch = "";
+    private string rightTab = "activity";
     private bool showOnboarding;
+
+    private List<ManagedDatabase> FilteredDatabases => string.IsNullOrWhiteSpace(dbSearch)
+        ? databases
+        : databases.Where(d =>
+            d.Name.Contains(dbSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            d.Environment.Contains(dbSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
+            DatabaseEngineInfo.GetDisplayName(d.Engine).Contains(dbSearch.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
+
+    private int AlertIndicatorCount => (insights?.ExpiringWithin24hCount ?? 0) + (insights?.RecentDenials.Count ?? 0);
+
+    private IReadOnlyList<BreakdownSegment> CapabilitySegments
+    {
+        get
+        {
+            if (insights is null || insights.DatabaseAccess.Count == 0) return [];
+            var writeCount = insights.DatabaseAccess.Count(d => d.CanWrite);
+            var readOnlyCount = insights.DatabaseAccess.Count(d => d.CanRead && !d.CanWrite);
+            var otherCount = Math.Max(0, insights.DatabaseAccess.Count - writeCount - readOnlyCount);
+            var list = new List<BreakdownSegment>
+            {
+                new("Read-only", readOnlyCount, "ok"),
+                new("Read/Write", writeCount, "warn")
+            };
+            if (otherCount > 0) list.Add(new("Metadata/Export", otherCount, "info"));
+            return list;
+        }
+    }
 
     protected override async Task OnLoadAsync()
     {
         var rawName = UserName.Split('@')[0];
         firstName = rawName.Length > 0 ? char.ToUpper(rawName[0]) + rawName[1..] : rawName;
+        await LoadDashboardAsync(bypassCache: false);
+    }
 
+    private async Task ChangeWindowAsync(int days)
+    {
+        windowDays = days;
+        insights = await InsightsSvc.GetUserInsightsAsync(UserId, windowDays);
+    }
+
+    private async Task LoadDashboardAsync(bool bypassCache)
+    {
         databases = await Permissions.GetAccessibleDatabasesAsync(UserId);
+        dbNameLookup = databases.ToDictionary(d => d.Id, d => d.Name);
         unread = await Notifications.UnreadCountAsync(UserId);
+        insights = await InsightsSvc.GetUserInsightsAsync(UserId, windowDays, bypassCache);
+        accessLookup = insights.DatabaseAccess.ToDictionary(a => a.DatabaseId);
+
         await using var db = await DbFactory.CreateDbContextAsync();
         var profile = await db.Users.AsNoTracking().Where(u => u.Id == UserId).Select(u => new { u.DisplayName, u.OnboardingCompleted }).FirstOrDefaultAsync();
         if (!string.IsNullOrWhiteSpace(profile?.DisplayName)) firstName = profile.DisplayName;
         showOnboarding = profile is { OnboardingCompleted: false };
-        var now = DateTimeOffset.UtcNow;
-        activeGrants = await db.PermissionGrants.CountAsync(g => g.UserId == UserId && g.EndsAt > now && (g.StartsAt == null || g.StartsAt <= now));
-        expiring = await db.PermissionGrants.CountAsync(g => g.UserId == UserId && g.EndsAt > now && g.EndsAt <= now.AddHours(24));
+        activeGrants = insights.ActiveGrantCount;
+        expiring = insights.ExpiringWithin24hCount;
         openRequests = await db.AccessRequests.CountAsync(r => r.RequesterId == UserId && r.Status == RequestStatus.Pending)
                      + await db.ScriptRequests.CountAsync(r => r.RequesterId == UserId && r.Status == RequestStatus.Pending);
         if (IsAdmin)
             pendingApprovals = await db.AccessRequests.CountAsync(r => r.Status == RequestStatus.Pending) + await db.ScriptRequests.CountAsync(r => r.Status == RequestStatus.Pending);
         recent = await db.QueryHistory.AsNoTracking().Where(h => h.UserId == UserId).OrderByDescending(h => h.Id).Take(30).ToListAsync();
+    }
+
+    private string GetDbCapabilityHint()
+    {
+        if (databases.Count == 0 || insights is null) return "available to you";
+        var writeCount = insights.DatabaseAccess.Count(d => d.CanWrite);
+        var readOnlyCount = insights.DatabaseAccess.Count(d => d.CanRead && !d.CanWrite);
+        return $"{readOnlyCount} read-only · {writeCount} write";
+    }
+
+    private string GetExecutionHint()
+    {
+        if (insights is null || insights.Executions.Total == 0) return "no runs in window";
+        return $"{insights.Executions.SuccessRate}% ok · avg {insights.Executions.AvgLatencyMs} ms";
+    }
+
+    private static string FormatTimeRemaining(DateTimeOffset endsAt)
+    {
+        var diff = endsAt - DateTimeOffset.UtcNow;
+        if (diff.TotalMinutes < 60) return $"{Math.Max(1, (int)diff.TotalMinutes)}m left";
+        if (diff.TotalHours < 24) return $"{(int)diff.TotalHours}h left";
+        return $"{(int)diff.TotalDays}d left";
     }
 
     private static string Greeting()

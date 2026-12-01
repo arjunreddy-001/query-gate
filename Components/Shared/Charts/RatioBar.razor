@@ -1,0 +1,46 @@
+@using System.Globalization
+
+@{
+    var total = Segments.Sum(s => Math.Max(0, s.Count));
+}
+
+<div class="ratio-wrap">
+    @if (total == 0)
+    {
+        <div class="ratio-bar ratio-bar-empty" title="No data"></div>
+        <div class="small faint">@EmptyText</div>
+    }
+    else
+    {
+        <div class="ratio-bar" role="img" aria-label="@AriaLabel">
+            @foreach (var seg in Segments.Where(s => s.Count > 0))
+            {
+                var pct = seg.Count * 100.0 / total;
+                var pctStr = pct.ToString("0.#", CultureInfo.InvariantCulture);
+                <div class="ratio-seg tone-@seg.Tone" style="width:@(pct.ToString("0.###", CultureInfo.InvariantCulture))%" title="@($"{seg.Label}: {seg.Count} ({pctStr}%)")"></div>
+            }
+        </div>
+        <div class="ratio-legend">
+            @foreach (var seg in Segments)
+            {
+                var pct = total > 0 ? Math.Round(seg.Count * 100.0 / total, 1) : 0;
+                <span class="ratio-legend-item">
+                    <i class="legend-dot @seg.Tone"></i>
+                    <span>@seg.Label</span>
+                    <b>@seg.Count</b>
+                    @if (ShowPercent && total > 0)
+                    {
+                        <span class="faint">(@pct%)</span>
+                    }
+                </span>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<BreakdownSegment> Segments { get; set; } = [];
+    [Parameter] public string EmptyText { get; set; } = "No breakdown data available.";
+    [Parameter] public string AriaLabel { get; set; } = "Distribution breakdown";
+    [Parameter] public bool ShowPercent { get; set; } = true;
+}
