@@ -108,3 +108,30 @@ test("CTEs are offered as sources", () => {
   const sql = "WITH recent AS (SELECT Id FROM dbo.Orders) SELECT * FROM ";
   assert.ok(analyze(sql, sql.length, metadata).suggestions.some(s => s.label === "recent"));
 });
+test("two queries without semicolon do not leak or override aliases", () => {
+  const sql1 = "SELECT * FROM dbo.Orders o\nWHERE o.Id = 1\n\nSELECT c.| FROM dbo.Customers c";
+  const r1 = complete(sql1);
+  assert.deepEqual(r1.suggestions.map(s => s.label), ["Id", "Name"]);
+
+  const sql2 = "SELECT * FROM dbo.Orders x\n\nSELECT x.| FROM dbo.Customers x";
+  const r2 = complete(sql2);
+  assert.deepEqual(r2.suggestions.map(s => s.label), ["Id", "Name"]);
+
+  const sql3 = "SELECT * FROM dbo.Orders o\n\nSELECT | FROM dbo.Customers c";
+  const r3 = complete(sql3);
+  assert.deepEqual(r3.suggestions.filter(s => s.kind === "column").map(s => s.insertText), ["Id", "Name"]);
+});
+test("UNION branches isolate FROM aliases while INSERT SELECT shares target context", () => {
+  const unionSql = "SELECT o.Id FROM dbo.Orders o\nUNION ALL\nSELECT | FROM dbo.Customers c";
+  const unionRes = complete(unionSql);
+  assert.deepEqual(unionRes.suggestions.filter(s => s.kind === "column").map(s => s.insertText), ["Id", "Name"]);
+
+  const insSql = "INSERT INTO dbo.Orders (CustomerId)\nSELECT c.| FROM dbo.Customers c";
+  const insRes = complete(insSql);
+  assert.deepEqual(insRes.suggestions.map(s => s.label), ["Id", "Name"]);
+});
+test("SQL keywords after table name are not treated as aliases", () => {
+  const sql = "SELECT * FROM dbo.Orders LIMIT 10";
+  const res = analyze(sql, sql.indexOf("LIMIT"), metadata);
+  assert.ok(!res.suggestions.some(s => (s.detail || "").startsWith("LIMIT ")));
+});

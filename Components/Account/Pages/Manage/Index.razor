@@ -9,6 +9,7 @@
 @inject SignInManager<ApplicationUser> SignInManager
 @inject IdentityRedirectManager RedirectManager
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject Microsoft.Extensions.Caching.Memory.IMemoryCache Cache
 
 <PageTitle>Profile</PageTitle>
 
@@ -30,21 +31,11 @@
                 <ValidationMessage For="() => Input.DisplayName" class="text-danger" />
             </div>
             <div class="mb-3">
-                <label class="form-label" style="display:block;margin-bottom:8px">Avatar color</label>
-                <p class="muted small" style="margin:0 0 10px 0">Your initials appear in the top bar. Pick a background color.</p>
-                <div class="avatar-picker-grid" role="listbox" aria-label="Avatar color">
-                    @foreach (var preset in UserAvatarPresets.All)
-                    {
-                        var selected = string.Equals(Input.AvatarPreset ?? "", preset.Key, StringComparison.Ordinal);
-                        <button type="button"
-                                class="avatar-picker-option @(selected ? "selected" : "")"
-                                title="@preset.Label"
-                                aria-selected="@(selected ? "true" : "false")"
-                                @onclick="() => Input.AvatarPreset = preset.Key">
-                            <UserAvatar Initials="@PreviewInitials" Preset="@preset.Key" Style="width:36px;height:36px;font-size:0.85rem" />
-                            <span class="avatar-picker-label">@preset.Label</span>
-                        </button>
-                    }
+                <label class="form-label" style="display:block;margin-bottom:6px">Avatar</label>
+                <input type="hidden" name="Input.AvatarPreset" value="@(UserAvatarPresets.Normalize(Input.AvatarPreset))" data-avatar-input />
+                <div class="avatar-field-row">
+                    <UserAvatar Initials="@PreviewInitials" Preset="@Input.AvatarPreset" Style="width:44px;height:44px;font-size:1rem" data-avatar-preview />
+                    <button type="button" class="btn btn-sm" data-avatar-dialog-open>Choose avatar</button>
                 </div>
             </div>
             <div class="form-floating mb-3">
@@ -66,6 +57,45 @@
             }
             <button type="submit" class="w-100 btn btn-lg btn-primary">Save</button>
         </EditForm>
+    </div>
+</div>
+
+<div class="modal-back avatar-dialog-backdrop" data-avatar-dialog hidden>
+    <div class="modal avatar-dialog-modal" role="dialog" aria-modal="true" aria-labelledby="avatar-dialog-title">
+        <div class="modal-head">
+            <h2 id="avatar-dialog-title" style="margin:0;font-size:1.05rem">Choose an avatar</h2>
+            <button type="button" class="icon-btn sm" aria-label="Close avatar dialog" data-avatar-dialog-close><Icon Name="x" /></button>
+        </div>
+        <div class="avatar-category-tabs" role="tablist" aria-label="Avatar categories">
+            <button type="button" class="tab active" role="tab" aria-selected="true" data-avatar-tab="All">All</button>
+            @foreach (var cat in UserAvatarPresets.Categories)
+            {
+                <button type="button" class="tab" role="tab" aria-selected="false" data-avatar-tab="@cat">@cat</button>
+            }
+        </div>
+        <div class="modal-body avatar-dialog-body">
+            @foreach (var cat in UserAvatarPresets.Categories)
+            {
+                <div class="avatar-category-section" data-avatar-section="@cat">
+                    <div class="avatar-category-heading">@cat</div>
+                    <div class="avatar-dialog-grid" role="listbox" aria-label="@cat avatars">
+                        @foreach (var preset in UserAvatarPresets.ByCategory(cat))
+                        {
+                            var selected = string.Equals(UserAvatarPresets.Normalize(Input.AvatarPreset), preset.Key, StringComparison.Ordinal);
+                            <button type="button"
+                                    class="avatar-dialog-option @(selected ? "selected" : "")"
+                                    title="@preset.Label"
+                                    aria-label="@preset.Label"
+                                    aria-selected="@(selected ? "true" : "false")"
+                                    data-avatar-option="@preset.Key"
+                                    data-avatar-category="@cat">
+                                <UserAvatar Initials="@PreviewInitials" Preset="@preset.Key" Style="width:48px;height:48px;font-size:1.05rem" />
+                            </button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
     </div>
 </div>
 
@@ -181,6 +211,8 @@
                 RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to update profile.", HttpContext);
                 return;
             }
+            Cache.Remove($"layout:user:{user.Id}:true");
+            Cache.Remove($"layout:user:{user.Id}:false");
         }
 
         var targetDefaultSlug = string.IsNullOrWhiteSpace(Input.DefaultWorkspaceSlug) ? "default" : Input.DefaultWorkspaceSlug;

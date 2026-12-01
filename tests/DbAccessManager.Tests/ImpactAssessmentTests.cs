@@ -393,4 +393,65 @@ public class ImpactAssessmentTests
         Assert.NotEmpty(result.Warnings);
         Assert.Contains(result.Warnings, w => w.Contains("Unfiltered write"));
     }
+
+    [Theory]
+    [InlineData("ALTER PROCEDURE dbo.usp_UpdateUsers AS BEGIN UPDATE users SET active = 0 WHERE id = 1; DELETE FROM audit_records WHERE id = 1; END", "ALTER PROCEDURE", "dbo.usp_UpdateUsers")]
+    [InlineData("CREATE PROCEDURE dbo.usp_CreateUsers AS BEGIN INSERT INTO users (id, name) VALUES (4, 'Dan'); END", "CREATE PROCEDURE", "dbo.usp_CreateUsers")]
+    [InlineData("CREATE OR ALTER PROCEDURE dbo.usp_UpsertUsers AS BEGIN UPDATE users SET active = 1; END", "CREATE OR ALTER PROCEDURE", "dbo.usp_UpsertUsers")]
+    [InlineData("ALTER FUNCTION dbo.fn_Mutate() RETURNS @t TABLE (Id INT) AS BEGIN INSERT INTO @t SELECT 1; UPDATE users SET active = 0 WHERE id = 1; RETURN; END", "ALTER FUNCTION", "dbo.fn_Mutate")]
+    [InlineData("CREATE VIEW dbo.vw_Users AS SELECT id, name FROM users;", "CREATE VIEW", "dbo.vw_Users")]
+    public async Task AssessImpactAsync_RoutineAndViewDdl_DoesNotReportFakeZeroRowDmlImpacts(string sql, string expectedType, string expectedTarget)
+    {
+        var gate = new SqlGate();
+        var analysis = gate.Analyze(sql, DatabaseEngine.SqlServer);
+        Assert.False(analysis.HasHardDenial, string.Join(";", analysis.HardDenials.Concat(analysis.ParseErrors)));
+
+        if (sql.Contains("VIEW", StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.False(analysis.HasMutatingStatements);
+            return;
+        }
+
+        // Inner DML permissions must still be enforced by SqlGate
+        Assert.True(analysis.HasMutatingStatements);
+        Assert.NotEmpty(analysis.Requirements.Intersect([Perm.Insert, Perm.Update, Perm.Delete]));
+
+        await using var ctx = new ImpactTestContext();
+        var dbId = Guid.NewGuid();
+        await using (var db = await ctx.Factory.CreateDbContextAsync())
+        {
+            db.Users.Add(new ApplicationUser
+            {
+                Id = OperatorActor.UserId,
+                UserName = OperatorActor.UserName,
+                Email = OperatorActor.UserName,
+                IsActive = true
+            });
+            db.ManagedDatabases.Add(new ManagedDatabase
+            {
+                Id = dbId,
+                Name = "TestDb",
+                Engine = DatabaseEngine.SqlServer,
+                Environment = "Development",
+                IsActive = true,
+                EncryptedConnectionString = ctx.Crypto.Encrypt("Data Source=file:targetdb?mode=memory&cache=shared")
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var result = await ctx.Execution.AssessImpactAsync(OperatorActor, new ExecutionOptions
+        {
+            DatabaseId = dbId,
+            SqlText = sql
+        });
+
+        Assert.Null(result.Error);
+        Assert.True(result.HasImpact);
+        Assert.Single(result.Items);
+        Assert.Equal(expectedType, result.Items[0].StatementType);
+        Assert.Equal(expectedTarget, result.Items[0].TargetObject);
+        Assert.Null(result.Items[0].RowsAffected);
+        Assert.DoesNotContain(result.Items, i => i.StatementType is "UPDATE" or "DELETE" or "INSERT");
+        Assert.Empty(result.Warnings);
+    }
 }

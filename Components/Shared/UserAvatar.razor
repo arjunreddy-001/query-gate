@@ -1,6 +1,21 @@
 @using DbAccessManager.Services
 
-<span class="avatar @UserAvatarPresets.CssClass(Preset) @Class" style="@Style" title="@Title" aria-hidden="@(string.IsNullOrEmpty(Title) ? "true" : null)">@Initials</span>
+@if (UserAvatarPresets.GetSvg(Preset) is { } svg)
+{
+    <span class="avatar avatar-graphic @UserAvatarPresets.CssClass(Preset) @Class"
+          style="@Style"
+          title="@Title"
+          aria-hidden="@(string.IsNullOrEmpty(Title) ? "true" : null)"
+          @attributes="AdditionalAttributes">@((MarkupString)svg)</span>
+}
+else
+{
+    <span class="avatar @UserAvatarPresets.CssClass(Preset) @Class"
+          style="@Style"
+          title="@Title"
+          aria-hidden="@(string.IsNullOrEmpty(Title) ? "true" : null)"
+          @attributes="AdditionalAttributes">@Initials</span>
+}
 
 @code {
     [Parameter] public string Initials { get; set; } = "?";
@@ -8,4 +23,5 @@
     [Parameter] public string? Class { get; set; }
     [Parameter] public string? Style { get; set; }
     [Parameter] public string? Title { get; set; }
+    [Parameter(CaptureUnmatchedValues = true)] public Dictionary<string, object>? AdditionalAttributes { get; set; }
 }

@@ -251,4 +251,77 @@ public class PerformanceOptimizationTests : BunitContext
         Assert.Contains("RowTwo", grid.Markup);
         Assert.Contains("Export", grid.Markup);
     }
+
+    [Fact]
+    public void ObjectExplorerPanel_DefaultsToTables_And_SearchesSavedAndHistory()
+    {
+        var objects = new List<DbObjectInfo>
+        {
+            new("dbo", "Orders", "Table", ["OrderId"]),
+            new("dbo", "OrderView", "View", ["OrderId"]),
+            new("dbo", "DoWork", "Procedure", [])
+        };
+        var saved = new List<SavedQuery>
+        {
+            new() { UserId = "u1", DatabaseId = Guid.NewGuid(), Name = "Active Customers", SqlText = "SELECT * FROM Customers", Tags = "crm" },
+            new() { UserId = "u1", DatabaseId = Guid.NewGuid(), Name = "Monthly Revenue", SqlText = "SELECT SUM(Total) FROM Orders", Tags = "finance" }
+        };
+        var history = new List<QueryHistory>
+        {
+            new() { UserId = "u1", DatabaseId = Guid.NewGuid(), SqlText = "SELECT * FROM Orders", Outcome = "Success", DurationMs = 12 },
+            new() { UserId = "u1", DatabaseId = Guid.NewGuid(), SqlText = "DELETE FROM BadTable", Outcome = "Denied", DurationMs = 3 }
+        };
+
+        var explorer = Render<ObjectExplorerPanel>(p => p
+            .Add(x => x.Side, "explorer")
+            .Add(x => x.Objects, objects)
+            .Add(x => x.Saved, saved)
+            .Add(x => x.History, history)
+            .Add(x => x.Expanded, new HashSet<string>())
+            .Add(x => x.OutcomeClass, o => o == "Success" ? "ok" : "bad")
+            .Add(x => x.Ago, _ => "just now"));
+
+        // Default filter shows Tables only, not Views or Procedures
+        Assert.Contains("dbo.Orders", explorer.Markup);
+        Assert.DoesNotContain("dbo.OrderView", explorer.Markup);
+        Assert.DoesNotContain("dbo.DoWork", explorer.Markup);
+
+        // Switch to Saved and search
+        explorer.Render(p => p.Add(x => x.Side, "saved"));
+        explorer.Find("input[aria-label='Search saved queries']").Input("finance");
+        Assert.Contains("Monthly Revenue", explorer.Markup);
+        Assert.DoesNotContain("Active Customers", explorer.Markup);
+
+        // Switch to History and search
+        explorer.Render(p => p.Add(x => x.Side, "history"));
+        explorer.Find("input[aria-label='Search query history']").Input("BadTable");
+        Assert.Contains("DELETE FROM BadTable", explorer.Markup);
+        Assert.DoesNotContain("SELECT * FROM Orders", explorer.Markup);
+    }
+
+    [Fact]
+    public void UserAvatarPresets_And_Component_SupportCategoriesAndGraphics()
+    {
+        Assert.Contains(UserAvatarPresets.CategoryFaces, UserAvatarPresets.Categories);
+        Assert.Contains(UserAvatarPresets.CategoryCharacters, UserAvatarPresets.Categories);
+        Assert.Contains(UserAvatarPresets.CategoryAnimals, UserAvatarPresets.Categories);
+        Assert.Contains(UserAvatarPresets.CategoryColors, UserAvatarPresets.Categories);
+
+        Assert.All(UserAvatarPresets.All, p => Assert.True(p.Key.Length <= 32));
+        Assert.NotEmpty(UserAvatarPresets.ByCategory(UserAvatarPresets.CategoryFaces));
+        Assert.NotNull(UserAvatarPresets.GetSvg("face-alex"));
+        Assert.Null(UserAvatarPresets.GetSvg("ocean"));
+
+        var svgAvatar = Render<DbAccessManager.Components.Shared.UserAvatar>(p => p
+            .Add(x => x.Initials, "AR")
+            .Add(x => x.Preset, "face-alex"));
+        Assert.Contains("<svg", svgAvatar.Markup);
+        Assert.Contains("avatar-graphic", svgAvatar.Markup);
+
+        var colorAvatar = Render<DbAccessManager.Components.Shared.UserAvatar>(p => p
+            .Add(x => x.Initials, "AR")
+            .Add(x => x.Preset, "ocean"));
+        Assert.Contains("AR", colorAvatar.Markup);
+        Assert.Contains("avatar-preset-ocean", colorAvatar.Markup);
+    }
 }

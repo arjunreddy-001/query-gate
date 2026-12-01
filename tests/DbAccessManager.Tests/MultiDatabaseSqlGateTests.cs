@@ -133,4 +133,45 @@ public class MultiDatabaseSqlGateTests
         var denial = _gate.Analyze("USE information_schema;", DatabaseEngine.MariaDb);
         Assert.True(denial.HasHardDenial);
     }
+
+    [Fact]
+    public void Postgres_function_with_named_dollar_tag_retains_inner_permissions_without_splitting()
+    {
+        var sql = """
+            CREATE OR REPLACE FUNCTION public.archive_users() RETURNS void AS $body$
+            BEGIN
+                UPDATE public.users SET active = false WHERE id = 1;
+                DELETE FROM public.audit_logs WHERE id = 2;
+            END;
+            $body$ LANGUAGE plpgsql;
+            """;
+        var a = _gate.Analyze(sql, DatabaseEngine.PostgreSql);
+        Assert.False(a.HasHardDenial, string.Join(";", a.HardDenials.Concat(a.ParseErrors)));
+        Assert.Single(a.Batches);
+        Assert.Contains(Perm.Create, a.Requirements);
+        Assert.Contains(Perm.Update, a.Requirements);
+        Assert.Contains(Perm.Delete, a.Requirements);
+        Assert.Contains(a.Statements, s => !s.IsNestedDefinition && s.Type == "CREATEFUNCTION" && s.TargetObject == "public.archive_users");
+        Assert.All(a.Statements.Where(s => s.Type is "UPDATE" or "DELETE"), s => Assert.True(s.IsNestedDefinition));
+    }
+
+    [Fact]
+    public void MySql_procedure_compound_block_retains_inner_permissions_without_splitting()
+    {
+        var sql = """
+            CREATE PROCEDURE `cleanup_users`()
+            BEGIN
+                UPDATE `users` SET `active` = 0 WHERE `id` = 1;
+                DELETE FROM `logs` WHERE `id` = 2;
+            END
+            """;
+        var a = _gate.Analyze(sql, DatabaseEngine.MySql);
+        Assert.False(a.HasHardDenial, string.Join(";", a.HardDenials.Concat(a.ParseErrors)));
+        Assert.Single(a.Batches);
+        Assert.Contains(Perm.Create, a.Requirements);
+        Assert.Contains(Perm.Update, a.Requirements);
+        Assert.Contains(Perm.Delete, a.Requirements);
+        Assert.Contains(a.Statements, s => !s.IsNestedDefinition && s.Type == "CREATEPROCEDURE" && s.TargetObject == "cleanup_users");
+        Assert.All(a.Statements.Where(s => s.Type is "UPDATE" or "DELETE"), s => Assert.True(s.IsNestedDefinition));
+    }
 }

@@ -97,13 +97,18 @@
         }
         else if (Side == "saved")
         {
+            var myItems = FilteredSaved.ToList();
+            var teamItems = FilteredTeamSaved.ToList();
+            <div class="row-inline" style="margin-bottom:6px">
+                <input type="search" placeholder="Search saved queries…" @bind="savedSearch" @bind:event="oninput" aria-label="Search saved queries" />
+            </div>
             <div class="row-inline" style="padding:4px 8px;gap:4px;margin-bottom:8px">
-                <button class="btn btn-sm @(savedViewMode == "my" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "my"'>My Queries (@Saved.Count)</button>
-                <button class="btn btn-sm @(savedViewMode == "team" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "team"'>Team Library (@TeamSaved.Count)</button>
+                <button class="btn btn-sm @(savedViewMode == "my" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "my"'>My Queries (@myItems.Count)</button>
+                <button class="btn btn-sm @(savedViewMode == "team" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "team"'>Team Library (@teamItems.Count)</button>
             </div>
             @if (savedViewMode == "my")
             {
-                @foreach (var s in Saved)
+                @foreach (var s in myItems)
                 {
                     <div class="tree-item" @onclick="() => OnLoadSql.InvokeAsync((s.SqlText, s.Name))">
                         <Icon Name="star" />
@@ -115,11 +120,16 @@
                         <button class="btn-ghost btn btn-sm" style="margin-left:auto" @onclick:stopPropagation @onclick="() => OnPromptDeleteSaved.InvokeAsync(s)" title="Delete saved query"><Icon Name="x" /></button>
                     </div>
                 }
-                @if (Saved.Count == 0) { <div class="muted small" style="padding:8px">Nothing saved for this database. Use Save (Ctrl+S).</div> }
+                @if (myItems.Count == 0)
+                {
+                    <div class="muted small" style="padding:8px">
+                        @(string.IsNullOrWhiteSpace(savedSearch) ? "Nothing saved for this database. Use Save (Ctrl+S)." : $"No saved queries match \"{savedSearch}\".")
+                    </div>
+                }
             }
             else
             {
-                @foreach (var s in TeamSaved)
+                @foreach (var s in teamItems)
                 {
                     <div class="tree-item" @onclick="() => OnLoadSql.InvokeAsync((s.SqlText, s.Name))">
                         <Icon Name="users" />
@@ -133,19 +143,33 @@
                         }
                     </div>
                 }
-                @if (TeamSaved.Count == 0) { <div class="muted small" style="padding:8px">No shared queries yet. Check "Share with Team" when saving.</div> }
+                @if (teamItems.Count == 0)
+                {
+                    <div class="muted small" style="padding:8px">
+                        @(string.IsNullOrWhiteSpace(savedSearch) ? "No shared queries yet. Check \"Share with Team\" when saving." : $"No team queries match \"{savedSearch}\".")
+                    </div>
+                }
             }
         }
         else
         {
-            @foreach (var h in History)
+            var historyItems = FilteredHistory.ToList();
+            <div class="row-inline" style="margin-bottom:6px">
+                <input type="search" placeholder="Search history…" @bind="historySearch" @bind:event="oninput" aria-label="Search query history" />
+            </div>
+            @foreach (var h in historyItems)
             {
                 <div class="tree-item" style="flex-direction:column;align-items:stretch" @onclick="() => OnLoadSql.InvokeAsync((h.SqlText, null))">
                     <div class="row-inline"><span class="badge @OutcomeClass(h.Outcome)">@h.Outcome</span><span class="faint small">@Ago(h.ExecutedAt) · @h.DurationMs ms</span></div>
                     <div class="cell-sql" style="max-width:100%">@h.SqlText</div>
                 </div>
             }
-            @if (History.Count == 0) { <div class="muted small" style="padding:8px">No history yet.</div> }
+            @if (historyItems.Count == 0)
+            {
+                <div class="muted small" style="padding:8px">
+                    @(string.IsNullOrWhiteSpace(historySearch) ? "No history yet." : $"No history entries match \"{historySearch}\".")
+                </div>
+            }
         }
     </div>
 </aside>
@@ -188,15 +212,39 @@
     private string filterInput = "";
     private string debouncedFilter = "";
     private CancellationTokenSource? _filterDebounceCts;
-    private string objectTypeFilter = "All";
+    private string objectTypeFilter = "Table";
     private bool fuzzySearch = true;
     private bool searchColumns;
     private bool groupBySchema;
     private string savedViewMode = "my";
+    private string savedSearch = "";
+    private string historySearch = "";
+
+    private IEnumerable<SavedQuery> FilteredSaved => string.IsNullOrWhiteSpace(savedSearch)
+        ? Saved
+        : Saved.Where(s => MatchesSaved(s, savedSearch, includeAuthor: false));
+
+    private IEnumerable<SavedQuery> FilteredTeamSaved => string.IsNullOrWhiteSpace(savedSearch)
+        ? TeamSaved
+        : TeamSaved.Where(s => MatchesSaved(s, savedSearch, includeAuthor: true));
+
+    private IEnumerable<QueryHistory> FilteredHistory => string.IsNullOrWhiteSpace(historySearch)
+        ? History
+        : History.Where(h =>
+            h.SqlText.Contains(historySearch, StringComparison.OrdinalIgnoreCase) ||
+            h.Outcome.Contains(historySearch, StringComparison.OrdinalIgnoreCase));
+
+    private static bool MatchesSaved(SavedQuery s, string term, bool includeAuthor) =>
+        s.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        s.SqlText.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+        (!string.IsNullOrEmpty(s.Tags) && s.Tags.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+        (!string.IsNullOrEmpty(s.Category) && s.Category.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+        (!string.IsNullOrEmpty(s.Description) && s.Description.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+        (includeAuthor && !string.IsNullOrEmpty(s.CreatedByUserName) && s.CreatedByUserName.Contains(term, StringComparison.OrdinalIgnoreCase));
 
     private IReadOnlyList<DbObjectInfo>? _cachedObjectsSource;
     private string _cachedObjectsFilter = "";
-    private string _cachedObjectsType = "All";
+    private string _cachedObjectsType = "Table";
     private bool _cachedObjectsSearchCols;
     private bool _cachedObjectsFuzzy = true;
     private List<DbObjectInfo> _cachedFilteredObjects = [];

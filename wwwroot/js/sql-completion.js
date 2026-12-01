@@ -5,7 +5,10 @@
 })(typeof globalThis === "object" ? globalThis : this, function () {
   "use strict";
 
-  const reserved = new Set(("select from where join inner left right full outer cross apply on as group order having union except intersect set values update delete insert into with by when then else end and or for offset fetch option output returning").split(" "));
+  const reserved = new Set((
+    "select from where join inner left right full outer cross apply on as group order having union except intersect set values update delete insert into with by when then else end and or for offset fetch option output returning " +
+    "top distinct limit using declare exec execute create alter drop truncate merge begin commit rollback if while return print go use grant revoke deny case exists between like in is not null true false over partition lateral natural qualify window"
+  ).split(" "));
   const identifier = (t) => t && (t.kind === "word" || t.kind === "identifier");
   const name = (t) => (t?.value || "").toLowerCase();
   const quote = (s) => /^(?:[a-z_][a-z0-9_@$#]*|[@#]{1,2}[a-z_][a-z0-9_@$#]*)$/i.test(s) && !reserved.has(s.toLowerCase()) ? s : "[" + s.replace(/]/g, "]]") + "]";
@@ -69,8 +72,98 @@
     }
     const isQuery = (s) => s === scopes[0] || ts.some(t => t.scope === s && t.kind === "word" && name(t) === "select");
     let current = scopes.filter(s => s.start < offset && offset <= s.end && isQuery(s)).sort((a, b) => b.depth - a.depth)[0] || scopes[0];
-    const statementStart = ts.filter(t => t.scope === current && t.value === ";" && t.end <= offset).at(-1)?.end ?? current.start;
-    const statementEnd = ts.find(t => t.scope === current && t.value === ";" && t.start >= offset)?.start ?? current.end;
+    function findStatementBounds(scope, targetOffset) {
+      const own = ts.filter(t => t.scope === scope);
+      const segments = [];
+      let segStart = scope.start;
+      let hasTokens = false;
+      let awaitingCteMainQuery = false;
+      let awaitingInsertSelect = false;
+
+      const pushSegment = (endPos, nextStart) => {
+        segments.push({ start: segStart, end: endPos });
+        segStart = nextStart;
+        hasTokens = false;
+        awaitingCteMainQuery = false;
+        awaitingInsertSelect = false;
+      };
+
+      for (let i = 0; i < own.length; i++) {
+        const t = own[i];
+        if (t.value === ";") {
+          pushSegment(t.start, t.end);
+          continue;
+        }
+        if (t.kind === "word") {
+          const w = name(t);
+          const prev = own[i - 1];
+          const prevWord = prev?.kind === "word" ? name(prev) : "";
+
+          if (hasTokens) {
+            if (w === "union" || w === "intersect" || w === "except") {
+              const nextEnd = w === "union" && name(own[i + 1]) === "all" ? own[i + 1].end : t.end;
+              pushSegment(t.start, nextEnd);
+              if (w === "union" && name(own[i + 1]) === "all") i++;
+              continue;
+            }
+
+            let startsNew = false;
+            if (w === "with") {
+              startsNew = identifier(own[i + 1]) && name(own[i + 2]) === "as" && own[i + 3]?.value === "(";
+            } else if (w === "select") {
+              const isContinuation =
+                awaitingCteMainQuery ||
+                awaitingInsertSelect ||
+                prevWord === "as" ||
+                prevWord === "union" ||
+                prevWord === "all" ||
+                prevWord === "intersect" ||
+                prevWord === "except";
+              startsNew = !isContinuation;
+            } else if (w === "insert") {
+              startsNew = prevWord !== "then";
+            } else if (w === "update") {
+              startsNew = prevWord !== "for" && prevWord !== "on" && prevWord !== "then";
+            } else if (w === "delete") {
+              startsNew = prevWord !== "on" && prevWord !== "then";
+            } else if (w === "exec" || w === "execute") {
+              startsNew = prevWord !== "as" && name(own[i + 1]) !== "as";
+            } else if ([
+              "merge", "truncate", "declare", "create", "alter", "drop",
+              "grant", "revoke", "deny", "use", "print", "throw", "raiserror"
+            ].includes(w)) {
+              startsNew = true;
+            }
+
+            if (startsNew) {
+              pushSegment(t.start, t.start);
+            }
+          }
+
+          if (w === "with" && identifier(own[i + 1]) && name(own[i + 2]) === "as" && own[i + 3]?.value === "(") {
+            awaitingCteMainQuery = true;
+          } else if (w === "insert") {
+            awaitingInsertSelect = true;
+          } else if (w === "values") {
+            awaitingInsertSelect = false;
+          } else if (awaitingCteMainQuery && ["select", "insert", "update", "delete", "merge"].includes(w)) {
+            awaitingCteMainQuery = false;
+          } else if (awaitingInsertSelect && w === "select") {
+            awaitingInsertSelect = false;
+          }
+        }
+        hasTokens = true;
+      }
+      segments.push({ start: segStart, end: scope.end });
+
+      return segments.findLast(s => s.start <= targetOffset && targetOffset <= s.end)
+        || segments.find(s => targetOffset < s.start)
+        || segments[0];
+    }
+
+    const currentBounds = findStatementBounds(current, offset);
+    const statementStart = currentBounds.start;
+    const statementEnd = currentBounds.end;
     const tokens = ts.filter(t => t.scope === current && t.start >= statementStart && t.start < statementEnd);
     const objects = metadata || [];
     const declaredTables = [];
@@ -180,9 +273,8 @@
     const visible = sources(current, statementStart, statementEnd);
     for (let parent = current.parent; parent; parent = parent.parent) {
       if (!isQuery(parent)) continue;
-      const start = ts.filter(t => t.scope === parent && t.value === ";" && t.end <= offset).at(-1)?.end ?? parent.start;
-      const end = ts.find(t => t.scope === parent && t.value === ";" && t.start >= offset)?.start ?? parent.end;
-      for (const s of sources(parent, start, end))
+      const parentBounds = findStatementBounds(parent, current.start);
+      for (const s of sources(parent, parentBounds.start, parentBounds.end))
         if (!visible.some(v => v.alias.toLowerCase() === s.alias.toLowerCase())) visible.push(s);
     }
     const before = tokens.filter(t => t.end <= offset);

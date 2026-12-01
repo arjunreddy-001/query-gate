@@ -54,7 +54,7 @@ else
                          OnPromptDeleteSaved="PromptDeleteSaved"
                          OutcomeClass="OutcomeClass"
                          Ago="Ago" />
-    <div class="ws-side-split" title="Drag to resize object panel"></div>
+    <div class="ws-side-split" title="Drag to resize · Double-click to hide object explorer"></div>
 
     <section class="ws-main">
         @if (IsCurrentProd)
@@ -68,7 +68,7 @@ else
             </div>
         }
         <div class="ws-tabs">
-            <button class="icon-btn sm" type="button" title="@(sideOpen == true ? "Hide panel" : "Show panel")" aria-label="@(sideOpen == true ? "Hide objects, saved queries and history" : "Show objects, saved queries and history")" aria-controls="workspace-panel" aria-expanded="@(sideOpen == true ? "true" : "false")" @onclick="ToggleSide"><Icon Name="list" /></button>
+            <button class="icon-btn sm" type="button" title="@(sideOpen == true ? "Hide object explorer (Ctrl+\\)" : "Show object explorer (Ctrl+\\)")" aria-label="@(sideOpen == true ? "Hide objects, saved queries and history" : "Show objects, saved queries and history")" aria-controls="workspace-panel" aria-expanded="@(sideOpen == true ? "true" : "false")" @onclick="ToggleSide"><Icon Name="list" /></button>
             @foreach (var t in tabs)
             {
                 var isEditing = editingTabId == t.Id;
@@ -758,7 +758,7 @@ else
                     <span><kbd>Ctrl+I</kbd></span>
                 </div>
                 <div class="row-inline" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)">
-                    <span>Toggle Side Panel</span>
+                    <span>Toggle Object Explorer (Side Panel)</span>
                     <span><kbd>Ctrl+\</kbd></span>
                 </div>
                 <div class="row-inline" style="justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)">
@@ -1264,12 +1264,9 @@ else
             sideOpen = true;
         }
         StateHasChanged();
-        if (layoutSplitHorizontal || !resultsVisible)
-        {
-            await Task.Yield();
-            try { await JS.InvokeVoidAsync("dbam.syncSplitLayout", layoutSplitHorizontal); } catch { }
-            await JS.InvokeVoidAsync("dbam.editorLayout", "main");
-        }
+        await Task.Yield();
+        try { await JS.InvokeVoidAsync("dbam.syncSplitLayout", layoutSplitHorizontal); } catch { }
+        await JS.InvokeVoidAsync("dbam.editorLayout", "main");
     }
 
     private async Task ToggleSide()

@@ -46,6 +46,7 @@ public class MySqlDatabaseProvider : IDatabaseProvider
         int? activeConn = null;
         int? maxConn = null;
         string? dbSize = null;
+        long? dbSizeBytes = null;
         double? cacheHit = null;
         int? blockedCount = null;
 
@@ -87,9 +88,13 @@ public class MySqlDatabaseProvider : IDatabaseProvider
             {
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandTimeout = 5;
-                cmd.CommandText = "SELECT CONCAT(ROUND(SUM(data_length + index_length) / (1024 * 1024), 1), ' MB') FROM information_schema.tables WHERE table_schema = DATABASE();";
+                cmd.CommandText = "SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = DATABASE();";
                 var res = await cmd.ExecuteScalarAsync(ct);
-                if (res is not null && res != DBNull.Value) dbSize = res.ToString();
+                if (res is not null && res != DBNull.Value)
+                {
+                    dbSizeBytes = Convert.ToInt64(res);
+                    dbSize = TargetTelemetry.FormatSizeFromBytes(dbSizeBytes.Value);
+                }
             }
             catch { }
 
@@ -131,7 +136,7 @@ public class MySqlDatabaseProvider : IDatabaseProvider
         }
         catch { }
 
-        return new TargetTelemetry(activeConn, maxConn, dbSize, cacheHit, blockedCount);
+        return new TargetTelemetry(activeConn, maxConn, dbSize, cacheHit, blockedCount, DatabaseSizeBytes: dbSizeBytes);
     }
 
     public void RegisterMessageListener(DbConnection connection, Action<string> onMessage)

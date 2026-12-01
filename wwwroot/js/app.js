@@ -441,6 +441,16 @@ window.dbam = (function () {
     );
     document.addEventListener("touchend", endSideDrag);
     document.addEventListener("touchcancel", endSideDrag);
+    document.addEventListener("dblclick", (ev) => {
+      const splitter = ev.target.closest && ev.target.closest(".ws-side-split");
+      if (!splitter) return;
+      ev.preventDefault();
+      drag = null;
+      document.body.style.userSelect = "";
+      if (window.dbam && window.dbam.toggleSide) {
+        window.dbam.toggleSide();
+      }
+    });
   }
 
   function handleWorkspaceShortcutEvent(e) {
@@ -769,6 +779,17 @@ window.dbam = (function () {
         ws.style.setProperty("--ws-side-w", clampSideWidth(width) + "px");
       ensureSideResizeHandlers();
       ensureWorkspaceShortcuts();
+      if (window.dbamTheme && window.dbamTheme.syncSplitSize) {
+        window.dbamTheme.syncSplitSize();
+      }
+    },
+
+    toggleSide: function () {
+      if (activeWorkspaceRef) {
+        return activeWorkspaceRef
+          .invokeMethodAsync("OnToggleSide")
+          .catch(console.error);
+      }
     },
 
     toggleResults: function () {
@@ -985,18 +1006,22 @@ window.dbam = (function () {
       }
     },
     syncSplitLayout: function (isHoriz) {
-      const panes = document.querySelectorAll(".ws-body .ws-editor-pane");
-      panes.forEach((pane) => {
-        if (isHoriz) {
-          pane.style.flex = pane.dataset.hFlex
-            ? "0 0 " + pane.dataset.hFlex
-            : "";
-        } else {
-          pane.style.flex = pane.dataset.vFlex
-            ? "0 0 " + pane.dataset.vFlex
-            : "";
-        }
-      });
+      if (window.dbamTheme && window.dbamTheme.syncSplitSize) {
+        window.dbamTheme.syncSplitSize(isHoriz);
+      } else {
+        const panes = document.querySelectorAll(".ws-body .ws-editor-pane");
+        panes.forEach((pane) => {
+          if (isHoriz) {
+            pane.style.flex = pane.dataset.hFlex
+              ? "0 0 " + pane.dataset.hFlex
+              : "";
+          } else {
+            pane.style.flex = pane.dataset.vFlex
+              ? "0 0 " + pane.dataset.vFlex
+              : "";
+          }
+        });
+      }
       setTimeout(() => {
         const e = editors["main"];
         if (e && e.kind === "monaco") e.editor.layout();
@@ -1666,6 +1691,94 @@ window.dbam = (function () {
     container.appendChild(svg);
   };
 
+  function attachAvatarDialogHandlers() {
+    if (window._avatarDialogBound) return;
+    window._avatarDialogBound = true;
+
+    function syncSelectedOption(dialog, key) {
+      if (!dialog) return;
+      dialog.querySelectorAll("[data-avatar-option]").forEach(function (opt) {
+        var optKey = opt.getAttribute("data-avatar-option") || "";
+        var isSel = optKey === key;
+        opt.classList.toggle("selected", isSel);
+        opt.setAttribute("aria-selected", isSel ? "true" : "false");
+      });
+    }
+
+    function filterAvatarCategory(dialog, category) {
+      if (!dialog) return;
+      dialog.querySelectorAll("[data-avatar-tab]").forEach(function (tab) {
+        var tabCat = tab.getAttribute("data-avatar-tab");
+        var active = tabCat === category;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      dialog.querySelectorAll("[data-avatar-section]").forEach(function (sec) {
+        var secCat = sec.getAttribute("data-avatar-section");
+        sec.hidden = category !== "All" && secCat !== category;
+      });
+    }
+
+    document.addEventListener("click", function (e) {
+      var openBtn = e.target.closest && e.target.closest("[data-avatar-dialog-open]");
+      if (openBtn) {
+        var dialog = document.querySelector("[data-avatar-dialog]");
+        var input = document.querySelector("[data-avatar-input]");
+        if (dialog) {
+          syncSelectedOption(dialog, input ? input.value || "" : "");
+          filterAvatarCategory(dialog, "All");
+          dialog.hidden = false;
+        }
+        return;
+      }
+
+      var closeBtn = e.target.closest && e.target.closest("[data-avatar-dialog-close]");
+      if (closeBtn) {
+        var closeDialog = closeBtn.closest("[data-avatar-dialog]");
+        if (closeDialog) closeDialog.hidden = true;
+        return;
+      }
+
+      var tabBtn = e.target.closest && e.target.closest("[data-avatar-tab]");
+      if (tabBtn) {
+        var tabDialog = tabBtn.closest("[data-avatar-dialog]");
+        filterAvatarCategory(tabDialog, tabBtn.getAttribute("data-avatar-tab") || "All");
+        return;
+      }
+
+      var optBtn = e.target.closest && e.target.closest("[data-avatar-option]");
+      if (optBtn) {
+        var optDialog = optBtn.closest("[data-avatar-dialog]");
+        var key = optBtn.getAttribute("data-avatar-option") || "";
+        var inputEl = document.querySelector("[data-avatar-input]");
+        var previewEl = document.querySelector("[data-avatar-preview]");
+        var sourceAvatar = optBtn.querySelector(".avatar");
+        if (inputEl) inputEl.value = key;
+        if (previewEl && sourceAvatar) {
+          previewEl.className = sourceAvatar.className;
+          previewEl.innerHTML = sourceAvatar.innerHTML;
+        }
+        syncSelectedOption(optDialog, key);
+        if (optDialog) optDialog.hidden = true;
+        return;
+      }
+
+      var backdrop = e.target.matches && e.target.matches("[data-avatar-dialog]") ? e.target : null;
+      if (backdrop) {
+        backdrop.hidden = true;
+      }
+    });
+
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        var openDialog = document.querySelector("[data-avatar-dialog]:not([hidden])");
+        if (openDialog) {
+          openDialog.hidden = true;
+        }
+      }
+    });
+  }
+
   function init() {
     attachPasswordToggles();
     revealPasskeyButtons();
@@ -1673,6 +1786,7 @@ window.dbam = (function () {
     setupMobileToc();
     attachCodeCopyButtons();
     attachComboboxKeydownHandler();
+    attachAvatarDialogHandlers();
   }
 
   if (document.readyState === "loading") {

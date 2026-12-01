@@ -45,6 +45,7 @@ public sealed class SqlServerDatabaseProvider : IDatabaseProvider
         int? activeConn = null;
         int? maxConn = null;
         string? dbSize = null;
+        long? dbSizeBytes = null;
         double? cacheHit = null;
         int? blockedCount = null;
 
@@ -78,9 +79,13 @@ public sealed class SqlServerDatabaseProvider : IDatabaseProvider
             {
                 await using var cmd = conn.CreateCommand();
                 cmd.CommandTimeout = 5;
-                cmd.CommandText = "SELECT CAST(ROUND(SUM(CAST(size AS BIGINT) * 8.0 / 1024), 1) AS VARCHAR(30)) + ' MB' FROM sys.database_files;";
+                cmd.CommandText = "SELECT COALESCE(SUM(CAST(size AS BIGINT)), 0) * 8192 FROM sys.database_files;";
                 var res = await cmd.ExecuteScalarAsync(ct);
-                if (res is not null && res != DBNull.Value) dbSize = res.ToString();
+                if (res is not null && res != DBNull.Value)
+                {
+                    dbSizeBytes = Convert.ToInt64(res);
+                    dbSize = TargetTelemetry.FormatSizeFromBytes(dbSizeBytes.Value);
+                }
             }
             catch { }
 
@@ -111,7 +116,7 @@ public sealed class SqlServerDatabaseProvider : IDatabaseProvider
         }
         catch { }
 
-        return new TargetTelemetry(activeConn, maxConn, dbSize, cacheHit, blockedCount);
+        return new TargetTelemetry(activeConn, maxConn, dbSize, cacheHit, blockedCount, DatabaseSizeBytes: dbSizeBytes);
     }
 
     public void RegisterMessageListener(DbConnection connection, Action<string> onMessage)

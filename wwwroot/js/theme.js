@@ -187,7 +187,46 @@
     else root.setAttribute('data-os', 'other');
 
     // Draggable splitter between the SQL editor and the results.
+    var SPLIT_H_KEY = 'dbam-ws-split-h';
+    var SPLIT_V_KEY = 'dbam-ws-split-v';
     var drag = null;
+    function clampSplitPx(value, isHoriz, body) {
+        var num = parseFloat(value);
+        if (!Number.isFinite(num) || num <= 0) return null;
+        if (isHoriz) {
+            var parentW = body ? body.getBoundingClientRect().width : 0;
+            var maxW = parentW > 0 ? Math.max(160, parentW - 160) : 2400;
+            return Math.min(maxW, Math.max(160, Math.round(num)));
+        }
+        var parentH = body ? body.getBoundingClientRect().height : 0;
+        var maxH = parentH > 0 ? Math.max(80, parentH - 100) : 2400;
+        return Math.min(maxH, Math.max(80, Math.round(num)));
+    }
+    function applySavedSplitSize(isHorizOverride) {
+        var body = document.querySelector('.ws-body');
+        if (!body) return;
+        var pane = body.querySelector('.ws-editor-pane');
+        if (!pane) return;
+        var isHoriz = typeof isHorizOverride === 'boolean' ? isHorizOverride : body.classList.contains('ws-body-horizontal');
+        var savedH = store.get(SPLIT_H_KEY);
+        var savedV = store.get(SPLIT_V_KEY);
+        if (savedH && !pane.dataset.hFlex) {
+            var clampedH = clampSplitPx(savedH, true, isHoriz ? body : null);
+            if (clampedH !== null) pane.dataset.hFlex = clampedH + 'px';
+        }
+        if (savedV && !pane.dataset.vFlex) {
+            var clampedV = clampSplitPx(savedV, false, isHoriz ? null : body);
+            if (clampedV !== null) pane.dataset.vFlex = clampedV + 'px';
+        }
+        if (isHoriz) {
+            var hPx = pane.dataset.hFlex ? clampSplitPx(pane.dataset.hFlex, true, body) : null;
+            pane.style.flex = hPx !== null ? ('0 0 ' + hPx + 'px') : '';
+        } else {
+            var vPx = pane.dataset.vFlex ? clampSplitPx(pane.dataset.vFlex, false, body) : null;
+            pane.style.flex = vPx !== null ? ('0 0 ' + vPx + 'px') : '';
+        }
+    }
+    window.dbamTheme.syncSplitSize = applySavedSplitSize;
     function startSplitDrag(s, clientX, clientY) {
         var pane = s.closest('.ws-body') ? s.closest('.ws-body').querySelector('.ws-editor-pane') : document.getElementById('sql-editor');
         if (!pane) return false;
@@ -211,13 +250,13 @@
         if (drag.isHoriz) {
             var parentW = drag.pane.parentElement ? drag.pane.parentElement.getBoundingClientRect().width : 800;
             var maxW = Math.max(160, parentW - 160);
-            var w = Math.min(maxW, Math.max(160, drag.w + (clientX - drag.x)));
+            var w = Math.min(maxW, Math.max(160, Math.round(drag.w + (clientX - drag.x))));
             drag.pane.dataset.hFlex = w + 'px';
             drag.pane.style.flex = '0 0 ' + w + 'px';
         } else {
             var parentH = drag.pane.parentElement ? drag.pane.parentElement.getBoundingClientRect().height : 600;
             var maxH = Math.max(80, parentH - 100);
-            var h = Math.min(maxH, Math.max(80, drag.h + (clientY - drag.y)));
+            var h = Math.min(maxH, Math.max(80, Math.round(drag.h + (clientY - drag.y))));
             drag.pane.dataset.vFlex = h + 'px';
             drag.pane.style.flex = '0 0 ' + h + 'px';
         }
@@ -225,6 +264,13 @@
     function endSplitDrag() {
         if (drag) {
             var didMove = drag.moved;
+            if (didMove) {
+                if (drag.isHoriz && drag.pane.dataset.hFlex) {
+                    store.set(SPLIT_H_KEY, parseInt(drag.pane.dataset.hFlex, 10));
+                } else if (!drag.isHoriz && drag.pane.dataset.vFlex) {
+                    store.set(SPLIT_V_KEY, parseInt(drag.pane.dataset.vFlex, 10));
+                }
+            }
             drag = null;
             document.body.style.userSelect = '';
             if (didMove && window.dbam && window.dbam.editorLayout) {
@@ -272,14 +318,7 @@
         var isHoriz = body.classList.contains('ws-body-horizontal');
         if (lastHorizState !== isHoriz) {
             lastHorizState = isHoriz;
-            var pane = body.querySelector('.ws-editor-pane');
-            if (pane) {
-                if (isHoriz) {
-                    pane.style.flex = pane.dataset.hFlex ? ('0 0 ' + pane.dataset.hFlex) : '';
-                } else {
-                    pane.style.flex = pane.dataset.vFlex ? ('0 0 ' + pane.dataset.vFlex) : '';
-                }
-            }
+            applySavedSplitSize(isHoriz);
         }
     });
     splitLayoutObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ['class'] });

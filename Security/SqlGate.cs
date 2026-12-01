@@ -8,9 +8,18 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 
 namespace DbAccessManager.Security;
 
-public sealed record GatedStatement(string Type, string? Permission, string Preview);
+public sealed record GatedStatement(
+    string Type,
+    string? Permission,
+    string Preview,
+    bool IsNestedDefinition = false,
+    string? TargetObject = null);
 
-public sealed record ObjectRequirement(string Permission, string? Schema, string ObjectName)
+public sealed record ObjectRequirement(
+    string Permission,
+    string? Schema,
+    string ObjectName,
+    bool IsNestedDefinition = false)
 {
     public string TargetDisplay => ObjectScope.Format(Schema, ObjectName);
     public override string ToString() => $"{Permission} on {TargetDisplay}";
@@ -27,6 +36,7 @@ public sealed class GateAnalysis
     public List<string> HardDenials { get; } = [];
     public List<string> ParseErrors { get; } = [];
     public List<string> UnfilteredWrites { get; } = [];
+    public List<string> TopLevelUnfilteredWrites { get; } = [];
 
     public bool HasHardDenial => HardDenials.Count > 0 || ParseErrors.Count > 0;
     public IEnumerable<string> StatementTypes => Statements.Select(s => s.Type).Distinct();
@@ -40,19 +50,25 @@ public sealed class GateAnalysis
         Statements.Any(s => s.Type is "INSERT" or "UPDATE" or "DELETE" or "DROP" or "TRUNCATE" or "REPLACE" ||
                             s.Type.StartsWith("Drop", StringComparison.OrdinalIgnoreCase));
 
-    public void AddObjectRequirement(string permission, string? schema, string objectName)
+    public void AddObjectRequirement(string permission, string? schema, string objectName, bool isNestedDefinition = false)
     {
         if (string.IsNullOrWhiteSpace(objectName)) return;
         var (s, obj) = ObjectScope.Parse(string.IsNullOrEmpty(schema) ? objectName : $"{schema}.{objectName}");
         if (string.IsNullOrEmpty(obj)) return;
         if (obj.StartsWith('#') || obj.StartsWith('@')) return;
 
-        if (!ObjectRequirements.Any(o =>
+        var existingIndex = ObjectRequirements.FindIndex(o =>
             string.Equals(o.Permission, permission, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(o.Schema, s, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(o.ObjectName, obj, StringComparison.OrdinalIgnoreCase)))
+            string.Equals(o.ObjectName, obj, StringComparison.OrdinalIgnoreCase));
+
+        if (existingIndex < 0)
         {
-            ObjectRequirements.Add(new ObjectRequirement(permission, s, obj));
+            ObjectRequirements.Add(new ObjectRequirement(permission, s, obj, isNestedDefinition));
+        }
+        else if (!isNestedDefinition && ObjectRequirements[existingIndex].IsNestedDefinition)
+        {
+            ObjectRequirements[existingIndex] = new ObjectRequirement(permission, s, obj, false);
         }
     }
 
@@ -67,6 +83,7 @@ public sealed class GateAnalysis
         clone.HardDenials.AddRange(HardDenials);
         clone.ParseErrors.AddRange(ParseErrors);
         clone.UnfilteredWrites.AddRange(UnfilteredWrites);
+        clone.TopLevelUnfilteredWrites.AddRange(TopLevelUnfilteredWrites);
         return clone;
     }
 }
@@ -241,7 +258,7 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         // Security objects creation/modification
         if (first is "CREATE" or "ALTER" or "DROP" or "RENAME")
         {
-            var target = second;
+            var target = ResolveDdlTargetType(tokens);
             if (ForbiddenSecurityMarkers.Any(m => target.Contains(m, StringComparison.OrdinalIgnoreCase)) ||
                 target is "USER" or "ROLE" or "LOGIN" or "SERVER" or "DATABASE" or "SCHEMA" or "EVENT" or "TRIGGER")
             {
@@ -258,7 +275,22 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 _ => Perm.Alter
             };
             analysis.Requirements.Add(perm);
-            analysis.Statements.Add(new GatedStatement(first, perm, preview));
+
+            var cleanSqlForDdl = StripCommentsAndLiteralsKeepIdentifiers(sql);
+            var targetObj = ExtractDdlTargetObject(cleanSqlForDdl, target);
+            var stmtType = target is "PROCEDURE" or "FUNCTION" or "VIEW"
+                ? $"{first}{target}"
+                : first;
+            analysis.Statements.Add(new GatedStatement(stmtType, perm, preview, IsNestedDefinition: false, TargetObject: targetObj));
+
+            if (first is "CREATE" or "ALTER" && target is "PROCEDURE" or "FUNCTION" or "VIEW")
+            {
+                ScanNestedDefinitionKeywords(sql, engine, tokens, preview, analysis);
+            }
+            else
+            {
+                ExtractStandardSqlObjects(cleanSqlForDdl, first, analysis);
+            }
             return;
         }
 
@@ -282,7 +314,9 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 analysis.Requirements.Add(Perm.Update);
                 if (!HasWhereClause(tokens))
                 {
-                    analysis.UnfilteredWrites.Add($"UPDATE without WHERE: {preview}");
+                    var msg = $"UPDATE without WHERE: {preview}";
+                    analysis.UnfilteredWrites.Add(msg);
+                    analysis.TopLevelUnfilteredWrites.Add(msg);
                 }
                 analysis.Statements.Add(new GatedStatement("UPDATE", Perm.Update, preview));
                 break;
@@ -291,7 +325,9 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 analysis.Requirements.Add(Perm.Delete);
                 if (!HasWhereClause(tokens))
                 {
-                    analysis.UnfilteredWrites.Add($"DELETE without WHERE: {preview}");
+                    var msg = $"DELETE without WHERE: {preview}";
+                    analysis.UnfilteredWrites.Add(msg);
+                    analysis.TopLevelUnfilteredWrites.Add(msg);
                 }
                 analysis.Statements.Add(new GatedStatement("DELETE", Perm.Delete, preview));
                 break;
@@ -406,6 +442,118 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         }
     }
 
+    private static string ResolveDdlTargetType(List<string> tokens)
+    {
+        for (var i = 1; i < tokens.Count; i++)
+        {
+            var t = tokens[i].ToUpperInvariant();
+            if (t is "OR" or "REPLACE" or "TEMPORARY" or "TEMP" or "DEFINER" or "ALGORITHM" or "SQL" or "SECURITY" or "INVOKER")
+            {
+                continue;
+            }
+            if (t == "PROC") return "PROCEDURE";
+            return t;
+        }
+        return tokens.Count > 1 ? tokens[1].ToUpperInvariant() : "";
+    }
+
+    private static string? ExtractDdlTargetObject(string cleanSql, string targetType)
+    {
+        if (string.IsNullOrWhiteSpace(targetType)) return null;
+        var pattern = $@"\b(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER|DROP|RENAME)\s+{Regex.Escape(targetType)}\s+(?:IF(?:\s+NOT)?\s+EXISTS\s+)?([a-zA-Z0-9_`""\[\]]+(?:\.[a-zA-Z0-9_`""\[\]]+)?)";
+        var match = Regex.Match(cleanSql, pattern, RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+        var (schema, obj) = ObjectScope.Parse(match.Groups[1].Value);
+        return string.IsNullOrWhiteSpace(obj) ? null : ObjectScope.Format(schema, obj);
+    }
+
+    private static void ScanNestedDefinitionKeywords(string rawSql, DatabaseEngine engine, List<string> headerTokens, string preview, GateAnalysis analysis)
+    {
+        var allTokens = new List<string>(headerTokens);
+        if (engine == DatabaseEngine.PostgreSql)
+        {
+            foreach (var body in ExtractDollarQuotedBodies(rawSql))
+            {
+                var strippedBody = StripCommentsAndStrings(body, out _);
+                allTokens.AddRange(TokenizeKeywords(strippedBody));
+            }
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 2; i < allTokens.Count; i++)
+        {
+            var kw = allTokens[i].ToUpperInvariant();
+            var prev = allTokens[i - 1].ToUpperInvariant();
+            switch (kw)
+            {
+                case "SELECT":
+                    analysis.Requirements.Add(Perm.Select);
+                    if (seen.Add("SELECT")) analysis.Statements.Add(new GatedStatement("SELECT", Perm.Select, preview, IsNestedDefinition: true));
+                    break;
+                case "INSERT" when prev != "THEN":
+                    analysis.Requirements.Add(Perm.Insert);
+                    if (seen.Add("INSERT")) analysis.Statements.Add(new GatedStatement("INSERT", Perm.Insert, preview, IsNestedDefinition: true));
+                    break;
+                case "UPDATE" when prev is not ("FOR" or "ON" or "THEN"):
+                    analysis.Requirements.Add(Perm.Update);
+                    if (seen.Add("UPDATE")) analysis.Statements.Add(new GatedStatement("UPDATE", Perm.Update, preview, IsNestedDefinition: true));
+                    break;
+                case "DELETE" when prev is not ("ON" or "THEN"):
+                    analysis.Requirements.Add(Perm.Delete);
+                    if (seen.Add("DELETE")) analysis.Statements.Add(new GatedStatement("DELETE", Perm.Delete, preview, IsNestedDefinition: true));
+                    break;
+                case "TRUNCATE":
+                    analysis.Requirements.Add(Perm.Truncate);
+                    if (seen.Add("TRUNCATE")) analysis.Statements.Add(new GatedStatement("TRUNCATE", Perm.Truncate, preview, IsNestedDefinition: true));
+                    break;
+                case "DROP":
+                    analysis.Requirements.Add(Perm.Drop);
+                    if (seen.Add("DROP")) analysis.Statements.Add(new GatedStatement("DROP", Perm.Drop, preview, IsNestedDefinition: true));
+                    break;
+            }
+        }
+    }
+
+    private static IEnumerable<string> ExtractDollarQuotedBodies(string sql)
+    {
+        for (var i = 0; i < sql.Length; i++)
+        {
+            if (sql[i] == '$' && TryMatchDollarTag(sql, i, out var tag))
+            {
+                var bodyStart = i + tag.Length;
+                var closeIdx = sql.IndexOf(tag, bodyStart, StringComparison.Ordinal);
+                if (closeIdx > bodyStart)
+                {
+                    yield return sql[bodyStart..closeIdx];
+                    i = closeIdx + tag.Length - 1;
+                }
+            }
+        }
+    }
+
+    private static bool TryMatchDollarTag(string sql, int index, out string tag)
+    {
+        tag = "";
+        if (index >= sql.Length || sql[index] != '$') return false;
+        var end = index + 1;
+        if (end < sql.Length && sql[end] == '$')
+        {
+            tag = "$$";
+            return true;
+        }
+        if (end < sql.Length && (char.IsLetter(sql[end]) || sql[end] == '_'))
+        {
+            end++;
+            while (end < sql.Length && (char.IsLetterOrDigit(sql[end]) || sql[end] == '_')) end++;
+            if (end < sql.Length && sql[end] == '$')
+            {
+                tag = sql.Substring(index, end - index + 1);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static bool HasWhereClause(List<string> tokens) =>
         tokens.Any(t => t.Equals("WHERE", StringComparison.OrdinalIgnoreCase));
 
@@ -426,7 +574,7 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         var inString = false;
         var inBlockComment = false;
         var inLineComment = false;
-        var inDollarString = false;
+        string? dollarTag = null;
         var inBacktick = false;
         var inDoubleQuote = false;
         var inBracket = false;
@@ -448,9 +596,14 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 continue;
             }
 
-            if (inDollarString)
+            if (dollarTag is not null)
             {
-                if (c == '$' && next == '$') { inDollarString = false; i++; sb.Append(' '); }
+                if (sql.AsSpan(i).StartsWith(dollarTag, StringComparison.Ordinal))
+                {
+                    i += dollarTag.Length - 1;
+                    dollarTag = null;
+                    sb.Append(' ');
+                }
                 continue;
             }
 
@@ -514,10 +667,10 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 sb.Append(' ');
                 continue;
             }
-            if (c == '$' && next == '$')
+            if (c == '$' && TryMatchDollarTag(sql, i, out var matchedDollarTag))
             {
-                inDollarString = true;
-                i++;
+                dollarTag = matchedDollarTag;
+                i += matchedDollarTag.Length - 1;
                 sb.Append(' ');
                 continue;
             }
@@ -556,7 +709,7 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         var inIdentifier = false;
         var inBlockComment = false;
         var inLineComment = false;
-        var inDollarString = false;
+        string? dollarTag = null;
 
         for (var i = 0; i < sql.Length; i++)
         {
@@ -575,9 +728,14 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 continue;
             }
 
-            if (inDollarString)
+            if (dollarTag is not null)
             {
-                if (c == '$' && next == '$') { inDollarString = false; i++; sb.Append(' '); }
+                if (sql.AsSpan(i).StartsWith(dollarTag, StringComparison.Ordinal))
+                {
+                    i += dollarTag.Length - 1;
+                    dollarTag = null;
+                    sb.Append(' ');
+                }
                 continue;
             }
 
@@ -628,12 +786,12 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 continue;
             }
 
-            // Start of dollar quote in PostgreSQL ($$)
-            if (c == '$' && next == '$')
+            // Start of dollar quote in PostgreSQL ($tag$ or $$)
+            if (c == '$' && TryMatchDollarTag(sql, i, out var matchedDollarTag))
             {
-                inDollarString = true;
+                dollarTag = matchedDollarTag;
                 hasStrings = true;
-                i++;
+                i += matchedDollarTag.Length - 1;
                 continue;
             }
 
@@ -712,9 +870,10 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         var inString = false;
         var inBlockComment = false;
         var inLineComment = false;
-        var inDollarString = false;
+        string? dollarTag = null;
         var inBacktick = false;
         var inDoubleQuote = false;
+        var beginCaseDepth = 0;
 
         var startLine = 0;
         var currentLine = 0;
@@ -740,10 +899,18 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 continue;
             }
 
-            if (inDollarString)
+            if (dollarTag is not null)
             {
-                current.Append(c);
-                if (c == '$' && next == '$') { current.Append(next); inDollarString = false; i++; }
+                if (sql.AsSpan(i).StartsWith(dollarTag, StringComparison.Ordinal))
+                {
+                    current.Append(dollarTag);
+                    i += dollarTag.Length - 1;
+                    dollarTag = null;
+                }
+                else
+                {
+                    current.Append(c);
+                }
                 continue;
             }
 
@@ -801,11 +968,11 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 i++;
                 continue;
             }
-            if (c == '$' && next == '$' && engine == DatabaseEngine.PostgreSql)
+            if (c == '$' && engine == DatabaseEngine.PostgreSql && TryMatchDollarTag(sql, i, out var matchedDollarTag))
             {
-                inDollarString = true;
-                current.Append(c).Append(next);
-                i++;
+                dollarTag = matchedDollarTag;
+                current.Append(matchedDollarTag);
+                i += matchedDollarTag.Length - 1;
                 continue;
             }
             if (c == '\'')
@@ -827,8 +994,45 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 continue;
             }
 
-            // Semicolon separator
-            if (c == ';')
+            if (engine is DatabaseEngine.MySql or DatabaseEngine.MariaDb && (char.IsLetter(c) || c == '_'))
+            {
+                var prevOk = i == 0 || (!char.IsLetterOrDigit(sql[i - 1]) && sql[i - 1] != '_');
+                if (prevOk)
+                {
+                    var wEnd = i;
+                    while (wEnd < sql.Length && (char.IsLetterOrDigit(sql[wEnd]) || sql[wEnd] == '_')) wEnd++;
+                    var word = sql[i..wEnd];
+                    if (word.Equals("BEGIN", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (Regex.IsMatch(current.ToString(), @"^\s*(?:CREATE|ALTER)\b.*\b(?:PROCEDURE|FUNCTION)\b", RegexOptions.IgnoreCase | RegexOptions.Singleline))
+                        {
+                            beginCaseDepth++;
+                        }
+                    }
+                    else if (beginCaseDepth > 0 && word.Equals("CASE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var beforeTrim = current.ToString().TrimEnd();
+                        if (!beforeTrim.EndsWith("END", StringComparison.OrdinalIgnoreCase))
+                        {
+                            beginCaseDepth++;
+                        }
+                    }
+                    else if (beginCaseDepth > 0 && word.Equals("END", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var after = sql[wEnd..].TrimStart();
+                        if (!Regex.IsMatch(after, @"^(?:IF|WHILE|LOOP|REPEAT)\b", RegexOptions.IgnoreCase))
+                        {
+                            beginCaseDepth--;
+                        }
+                    }
+                    current.Append(word);
+                    i = wEnd - 1;
+                    continue;
+                }
+            }
+
+            // Semicolon separator (skip splitting inside MySQL/MariaDB routine compound blocks)
+            if (c == ';' && beginCaseDepth <= 0)
             {
                 current.Append(c);
                 var stmt = current.ToString();
@@ -936,6 +1140,31 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
     {
         private readonly HashSet<NamedTableReference> _writeTargets = [];
         private readonly HashSet<string> _cteNames = new(StringComparer.OrdinalIgnoreCase);
+        private int _definitionDepth;
+
+        public override void ExplicitVisit(CreateProcedureStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(AlterProcedureStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(CreateOrAlterProcedureStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(CreateFunctionStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(AlterFunctionStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(CreateOrAlterFunctionStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(CreateViewStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(AlterViewStatement node) => VisitDefinitionBody(node);
+        public override void ExplicitVisit(CreateOrAlterViewStatement node) => VisitDefinitionBody(node);
+
+        private void VisitDefinitionBody(TSqlStatement node)
+        {
+            Visit((TSqlStatement)node);
+            _definitionDepth++;
+            try
+            {
+                node.AcceptChildren(this);
+            }
+            finally
+            {
+                _definitionDepth--;
+            }
+        }
 
         public override void Visit(CommonTableExpression node)
         {
@@ -957,6 +1186,7 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
 
             var type = node.GetType().Name;
             var preview = Preview(node);
+            var isNested = _definitionDepth > 0;
             string? permission = null;
 
             switch (node)
@@ -982,7 +1212,12 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 case UpdateStatement update:
                     permission = Perm.Update;
                     Require(Perm.Update);
-                    if (update.UpdateSpecification.WhereClause is null) analysis.UnfilteredWrites.Add($"UPDATE without WHERE: {preview}");
+                    if (update.UpdateSpecification.WhereClause is null)
+                    {
+                        var msg = $"UPDATE without WHERE: {preview}";
+                        analysis.UnfilteredWrites.Add(msg);
+                        if (!isNested) analysis.TopLevelUnfilteredWrites.Add(msg);
+                    }
                     if (update.UpdateSpecification?.Target is NamedTableReference updTarget)
                     {
                         _writeTargets.Add(updTarget);
@@ -992,7 +1227,12 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                 case DeleteStatement delete:
                     permission = Perm.Delete;
                     Require(Perm.Delete);
-                    if (delete.DeleteSpecification.WhereClause is null) analysis.UnfilteredWrites.Add($"DELETE without WHERE: {preview}");
+                    if (delete.DeleteSpecification.WhereClause is null)
+                    {
+                        var msg = $"DELETE without WHERE: {preview}";
+                        analysis.UnfilteredWrites.Add(msg);
+                        if (!isNested) analysis.TopLevelUnfilteredWrites.Add(msg);
+                    }
                     if (delete.DeleteSpecification?.Target is NamedTableReference delTarget)
                     {
                         _writeTargets.Add(delTarget);
@@ -1031,7 +1271,29 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
                     break;
             }
 
-            analysis.Statements.Add(new GatedStatement(Friendly(type), permission, preview));
+            analysis.Statements.Add(new GatedStatement(
+                Friendly(type),
+                permission,
+                preview,
+                IsNestedDefinition: isNested,
+                TargetObject: ExtractTargetObject(node)));
+        }
+
+        private static string? ExtractTargetObject(TSqlStatement node)
+        {
+            SchemaObjectName? name = node switch
+            {
+                ProcedureStatementBody proc => proc.ProcedureReference?.Name,
+                FunctionStatementBody fn => fn.Name,
+                ViewStatementBody view => view.SchemaObjectName,
+                CreateTableStatement ct => ct.SchemaObjectName,
+                AlterTableStatement at => at.SchemaObjectName,
+                DropObjectsStatement drop => drop.Objects?.FirstOrDefault(),
+                _ => null
+            };
+            var baseName = name?.BaseIdentifier?.Value;
+            if (string.IsNullOrWhiteSpace(baseName)) return null;
+            return ObjectScope.Format(name?.SchemaIdentifier?.Value, baseName);
         }
 
         public override void Visit(NamedTableReference node)
@@ -1142,7 +1404,7 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
             if (_cteNames.Contains(baseName)) return;
 
             var schema = name.SchemaIdentifier?.Value;
-            analysis.AddObjectRequirement(permission, schema, baseName);
+            analysis.AddObjectRequirement(permission, schema, baseName, isNestedDefinition: _definitionDepth > 0);
         }
 
         public override void Visit(SchemaObjectName node)

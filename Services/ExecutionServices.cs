@@ -1028,7 +1028,7 @@ public sealed class ExecutionService(
 
         result.HasImpact = true;
 
-        if (analysis.UnfilteredWrites.Count > 0)
+        if (analysis.TopLevelUnfilteredWrites.Count > 0)
         {
             result.Warnings.Add("Unfiltered write detected: Statement has no WHERE clause and affects ALL rows in the table.");
         }
@@ -1052,12 +1052,31 @@ public sealed class ExecutionService(
         var timeout = options.TimeoutSeconds ?? database.DefaultTimeoutSeconds;
 
         var ddlRequirements = analysis.ObjectRequirements
-            .Where(r => r.Permission is Perm.Drop or Perm.Truncate)
+            .Where(r => !r.IsNestedDefinition && r.Permission is Perm.Drop or Perm.Truncate)
             .ToList();
 
         var ddlStatements = analysis.Statements
-            .Where(s => s.Type is "DROP" or "TRUNCATE" || s.Type.StartsWith("Drop", StringComparison.OrdinalIgnoreCase))
+            .Where(s => !s.IsNestedDefinition &&
+                        (s.Type is "DROP" or "TRUNCATE" || s.Type.StartsWith("Drop", StringComparison.OrdinalIgnoreCase)))
             .ToList();
+
+        var definitionDdlStatements = analysis.Statements
+            .Where(s => !s.IsNestedDefinition && IsDefinitionDdlStatement(s.Type))
+            .ToList();
+
+        foreach (var stmt in definitionDdlStatements)
+        {
+            var (label, verb, objKind) = FormatDefinitionDdlLabel(stmt.Type);
+            result.Items.Add(new ImpactItem
+            {
+                StatementType = label,
+                TargetObject = stmt.TargetObject,
+                Summary = !string.IsNullOrEmpty(stmt.TargetObject)
+                    ? $"Will {verb} {objKind} '{stmt.TargetObject}'."
+                    : $"Will execute {label} statement: {stmt.Preview}.",
+                Severity = "warn"
+            });
+        }
 
         if (ddlRequirements.Count > 0 || ddlStatements.Count > 0)
         {
@@ -1104,14 +1123,17 @@ public sealed class ExecutionService(
                     });
                 }
 
-                if (result.Items.Count == 0 && ddlStatements.Count > 0)
+                if (ddlStatements.Count > 0 && ddlRequirements.Count == 0)
                 {
                     foreach (var s in ddlStatements)
                     {
                         result.Items.Add(new ImpactItem
                         {
                             StatementType = s.Type,
-                            Summary = $"Will execute {s.Type} statement: {s.Preview}.",
+                            TargetObject = s.TargetObject,
+                            Summary = !string.IsNullOrEmpty(s.TargetObject)
+                                ? $"Will drop '{s.TargetObject}'."
+                                : $"Will execute {s.Type} statement: {s.Preview}.",
                             Severity = "danger"
                         });
                     }
@@ -1123,10 +1145,13 @@ public sealed class ExecutionService(
             }
         }
 
-        var hasDml = analysis.Requirements.Any(r => r is Perm.Insert or Perm.Update or Perm.Delete) ||
-                     analysis.Statements.Any(s => s.Type is "INSERT" or "UPDATE" or "DELETE" or "REPLACE");
+        var dmlStatements = analysis.Statements
+            .Where(s => !s.IsNestedDefinition && s.Type is "UPDATE" or "DELETE" or "INSERT" or "REPLACE" or "MERGE")
+            .ToList();
+        var hasDml = dmlStatements.Count > 0;
 
-        var isMySqlDdl = (database.Engine is DatabaseEngine.MySql or DatabaseEngine.MariaDb) && ddlStatements.Count > 0;
+        var isMySqlDdl = (database.Engine is DatabaseEngine.MySql or DatabaseEngine.MariaDb) &&
+                         (ddlStatements.Count > 0 || definitionDdlStatements.Count > 0);
 
         if (hasDml && !isMySqlDdl)
         {
@@ -1172,32 +1197,18 @@ public sealed class ExecutionService(
 
                 result.TotalRowsAffected += totalDmlRows;
 
-                var dmlStatements = analysis.Statements.Where(s => s.Type is "UPDATE" or "DELETE" or "INSERT" or "REPLACE").ToList();
-                if (dmlStatements.Count > 0)
+                foreach (var stmt in dmlStatements)
                 {
-                    foreach (var stmt in dmlStatements)
-                    {
-                        var targetObj = analysis.ObjectRequirements.FirstOrDefault(o => o.Permission == stmt.Permission)?.TargetDisplay;
-                        var isDelete = stmt.Type == "DELETE";
-                        var isUnfiltered = analysis.UnfilteredWrites.Any(u => u.Contains(stmt.Type, StringComparison.OrdinalIgnoreCase));
-                        result.Items.Add(new ImpactItem
-                        {
-                            StatementType = stmt.Type,
-                            TargetObject = targetObj,
-                            RowsAffected = totalDmlRows,
-                            Summary = $"Will {stmt.Type.ToLowerInvariant()} {totalDmlRows:N0} record(s)" + (!string.IsNullOrEmpty(targetObj) ? $" in '{targetObj}'" : "") + ".",
-                            Severity = isDelete || isUnfiltered ? "danger" : "warn"
-                        });
-                    }
-                }
-                else
-                {
+                    var targetObj = analysis.ObjectRequirements.FirstOrDefault(o => !o.IsNestedDefinition && o.Permission == stmt.Permission)?.TargetDisplay;
+                    var isDelete = stmt.Type == "DELETE";
+                    var isUnfiltered = analysis.TopLevelUnfilteredWrites.Any(u => u.Contains(stmt.Type, StringComparison.OrdinalIgnoreCase));
                     result.Items.Add(new ImpactItem
                     {
-                        StatementType = "DML",
+                        StatementType = stmt.Type,
+                        TargetObject = targetObj,
                         RowsAffected = totalDmlRows,
-                        Summary = $"Will modify {totalDmlRows:N0} record(s).",
-                        Severity = "warn"
+                        Summary = $"Will {stmt.Type.ToLowerInvariant()} {totalDmlRows:N0} record(s)" + (!string.IsNullOrEmpty(targetObj) ? $" in '{targetObj}'" : "") + ".",
+                        Severity = isDelete || isUnfiltered ? "danger" : "warn"
                     });
                 }
             }
@@ -1237,6 +1248,25 @@ public sealed class ExecutionService(
 
         return result;
     }
+
+    private static bool IsDefinitionDdlStatement(string statementType) => statementType is
+        "CREATEPROCEDURE" or "ALTERPROCEDURE" or "CREATEORALTERPROCEDURE" or
+        "CREATEFUNCTION" or "ALTERFUNCTION" or "CREATEORALTERFUNCTION" or
+        "CREATEVIEW" or "ALTERVIEW" or "CREATEORALTERVIEW";
+
+    private static (string Label, string Verb, string Kind) FormatDefinitionDdlLabel(string statementType) => statementType switch
+    {
+        "CREATEPROCEDURE" => ("CREATE PROCEDURE", "create", "procedure"),
+        "ALTERPROCEDURE" => ("ALTER PROCEDURE", "alter", "procedure"),
+        "CREATEORALTERPROCEDURE" => ("CREATE OR ALTER PROCEDURE", "create or alter", "procedure"),
+        "CREATEFUNCTION" => ("CREATE FUNCTION", "create", "function"),
+        "ALTERFUNCTION" => ("ALTER FUNCTION", "alter", "function"),
+        "CREATEORALTERFUNCTION" => ("CREATE OR ALTER FUNCTION", "create or alter", "function"),
+        "CREATEVIEW" => ("CREATE VIEW", "create", "view"),
+        "ALTERVIEW" => ("ALTER VIEW", "alter", "view"),
+        "CREATEORALTERVIEW" => ("CREATE OR ALTER VIEW", "create or alter", "view"),
+        _ => (statementType, "execute", "object")
+    };
 
     private static string QuoteIdentifier(DatabaseEngine engine, string? schema, string objectName)
     {

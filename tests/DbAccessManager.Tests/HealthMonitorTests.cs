@@ -112,4 +112,21 @@ public class HealthMonitorTests
         Assert.NotNull(result.Telemetry);
         Assert.Equal("256.4 MB", result.Telemetry.DatabaseSize);
     }
+
+    [Fact]
+    public void TargetTelemetry_Formats_MB_With_Two_Decimals_And_GB()
+    {
+        // 1,245.67 MB ~= 1,306,180,321 bytes => 1,245.67 MB (1.22 GB)
+        var bytes = (long)Math.Round(1245.67 * 1024 * 1024);
+        var formatted = DbAccessManager.Services.Providers.TargetTelemetry.FormatSizeFromBytes(bytes);
+        var gbOnly = DbAccessManager.Services.Providers.TargetTelemetry.FormatGbFromBytes(bytes);
+
+        Assert.Equal("1,245.67 MB (1.22 GB)", formatted);
+        Assert.Equal("1.22 GB", gbOnly);
+
+        var telem = new DbAccessManager.Services.Providers.TargetTelemetry(
+            DatabaseSize: formatted,
+            DatabaseSizeBytes: bytes);
+        Assert.Equal("1.22 GB", telem.GetTableSizeDisplay());
+    }
 }
