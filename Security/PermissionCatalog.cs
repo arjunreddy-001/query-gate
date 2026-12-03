@@ -27,6 +27,15 @@ public static class Perm
         SpHelpText, SpHelp, ViewDefinition, DynamicSql, LinkedServer, XpCmdShell, Export, Unmask
     ];
 
+    public sealed record AccessPreset(string Key, string Label, string Description, string[] Codes);
+
+    public static readonly AccessPreset[] AccessPresets =
+    [
+        new("read", "Read only", "Run SELECT queries.", [Select]),
+        new("read-export", "Read and export", "Run SELECT queries and export results.", [Select, Export]),
+        new("read-write", "Read and write", "SELECT plus INSERT, UPDATE and DELETE.", [Select, Insert, Update, Delete, Export]),
+    ];
+
     public static readonly HashSet<string> Writes = new(StringComparer.OrdinalIgnoreCase)
     {
         Insert, Update, Delete, Execute, Create, Alter, Drop, Truncate, DynamicSql, LinkedServer, XpCmdShell

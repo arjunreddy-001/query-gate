@@ -9,9 +9,9 @@
 
 <PageTitle>Dashboard · Query Gate</PageTitle>
 
-@if (showOnboarding)
+@if (dashboardReady && showOnboarding)
 {
-    <OnboardingTour UserId="@UserId" OnCompleted="OnOnboardingDone" />
+    <OnboardingTour UserId="@UserId" IsAdmin="IsAdmin" MarkCompleted="@(!replayTour)" OnCompleted="OnOnboardingDone" />
 }
 
 <div class="dashboard-page">
@@ -22,13 +22,7 @@
                 <p>@(databases.Count == 0 ? "You don't have access to any databases yet." : $"You can work with {databases.Count} database{(databases.Count == 1 ? "" : "s")} right now.")</p>
             </div>
             <div class="dashboard-hero-controls">
-                <div class="seg-group" role="group" aria-label="Insights time window">
-                    @foreach (var dOpt in new[] { 7, 14, 30 })
-                    {
-                        <button type="button" class="seg-btn @(windowDays == dOpt ? "active" : "")" @onclick="() => ChangeWindowAsync(dOpt)">@(dOpt)d</button>
-                    }
-                </div>
-                <button type="button" class="btn btn-sm" @onclick="() => LoadDashboardAsync(bypassCache: true)" title="Refresh dashboard insights">
+                <button type="button" class="btn btn-sm" @onclick="() => LoadDashboardAsync(bypassCache: true)" title="Refresh dashboard">
                     <Icon Name="refresh" />Refresh
                 </button>
             </div>
@@ -46,6 +40,7 @@
             {
                 <a class="btn" href="admin/approvals"><Icon Name="check" />Review @pendingApprovals pending approval@(pendingApprovals == 1 ? "" : "s")</a>
             }
+            <a class="btn" href="my-insights"><Icon Name="bar-chart" />My insights</a>
             @if (IsAdmin)
             {
                 <a class="btn" href="admin/insights"><Icon Name="bar-chart" />Workspace insights</a>
@@ -61,16 +56,11 @@
         </div>
     }
 
-    <div class="grid g4 dashboard-stats">
+    <div class="grid g3 dashboard-stats">
         <div class="card stat">
             <div class="label">Databases</div>
             <div class="value">@databases.Count</div>
             <div class="hint">@GetDbCapabilityHint()</div>
-        </div>
-        <div class="card stat">
-            <div class="label">Queries run (@(windowDays)d)</div>
-            <div class="value">@(insights?.Executions.Total ?? 0)</div>
-            <div class="hint">@GetExecutionHint()</div>
         </div>
         <div class="card stat">
             <div class="label">Temporary grants</div>
@@ -86,30 +76,6 @@
 
     <div class="split dashboard-split">
         <div class="dashboard-left-col">
-            <div class="card dashboard-insight-card">
-                <div class="card-head">
-                    <h2>My query activity (@(windowDays)d)</h2>
-                    <div class="actions">
-                        @if (insights is not null && insights.Executions.Total > 0)
-                        {
-                            <span class="badge @(insights.Executions.DenialRate >= 20 ? "warn" : "ok")">@insights.Executions.SuccessRate% success</span>
-                            <span class="badge">P95 @insights.Executions.P95LatencyMs ms</span>
-                            <span class="faint small">@insights.Executions.TotalRows.ToString("N0") rows</span>
-                        }
-                        else
-                        {
-                            <span class="faint small">@((insights?.PersonalSavedQueries ?? 0)) saved · @((insights?.SharedSavedQueries ?? 0)) shared</span>
-                        }
-                    </div>
-                </div>
-                <div class="dashboard-chart-body">
-                    <BarTrendChart Data="@(insights?.DailyTrend ?? [])"
-                                   Height="88"
-                                   EmptyText="Run queries in the workspace to track your daily volume and latency."
-                                   AriaLabel="Personal query activity chart" />
-                </div>
-            </div>
-
             <div class="card dashboard-card dashboard-db-card">
                 <div class="card-head">
                     <h2>Your databases (@FilteredDatabases.Count)</h2>
@@ -208,19 +174,11 @@
 
         <div class="card dashboard-card">
             <div class="card-head">
-                <div class="seg-group" role="tablist" aria-label="Activity and security insights">
-                    <button type="button" class="seg-btn @(rightTab == "activity" ? "active" : "")" @onclick='() => rightTab = "activity"'>Recent runs</button>
-                    <button type="button" class="seg-btn @(rightTab == "insights" ? "active" : "")" @onclick='() => rightTab = "insights"'>
-                        Insights &amp; grants
-                        @if (AlertIndicatorCount > 0)
-                        {
-                            <span class="seg-count">@AlertIndicatorCount</span>
-                        }
-                    </button>
-                </div>
+                <h2>Recent runs</h2>
+                <div class="actions"><a class="btn btn-sm" href="my-insights"><Icon Name="bar-chart" />My insights</a></div>
             </div>
 
-            @if (rightTab == "activity")
+            @if (true)
             {
                 @if (recent.Count == 0)
                 {
@@ -247,91 +205,6 @@
                     </div>
                 }
             }
-            else
-            {
-                <div class="stack card-pad dashboard-activity-list" style="gap:14px">
-                    <div>
-                        <div class="insight-subhead">Access posture</div>
-                        <RatioBar Segments="@CapabilitySegments" EmptyText="No database permissions assigned yet." AriaLabel="Database access capabilities" />
-                        <div class="faint small" style="margin-top:6px">
-                            Saved queries: <b>@(insights?.PersonalSavedQueries ?? 0)</b> personal · <b>@(insights?.SharedSavedQueries ?? 0)</b> team shared
-                        </div>
-                    </div>
-
-                    @if (insights is not null && insights.TopDatabases.Count > 0)
-                    {
-                        <div>
-                            <div class="insight-subhead">Most queried (@(windowDays)d)</div>
-                            <div class="insight-list">
-                                @foreach (var top in insights.TopDatabases)
-                                {
-                                    <a class="insight-list-row" href="query?db=@top.DatabaseId">
-                                        <div>
-                                            <b>@top.Name</b>
-                                            <span class="badge @EnvClass(top.Environment)" style="font-size:10px;padding:0 5px;margin-left:4px">@top.Environment</span>
-                                        </div>
-                                        <div class="faint small nowrap">
-                                            @top.QueryCount runs · @top.AvgLatencyMs ms
-                                            @if (top.DeniedOrErrorCount > 0)
-                                            {
-                                                <span class="badge warn" style="font-size:10px;padding:0 5px;margin-left:4px">@top.DeniedOrErrorCount blocked/err</span>
-                                            }
-                                        </div>
-                                    </a>
-                                }
-                            </div>
-                        </div>
-                    }
-
-                    <div>
-                        <div class="insight-subhead">Expiring temporary grants (next 7d)</div>
-                        @if (insights is null || insights.ExpiringGrants.Count == 0)
-                        {
-                            <div class="small muted">No grants expiring in the next 7 days.</div>
-                        }
-                        else
-                        {
-                            <div class="insight-list">
-                                @foreach (var g in insights.ExpiringGrants)
-                                {
-                                    <div class="insight-list-row">
-                                        <div>
-                                            <b>@g.DatabaseName</b> · <span class="badge @(g.ExpiringWithin24h ? "warn" : "brand")" style="font-size:10px;padding:0 5px">@Perm.Label(g.PermissionCode)</span>
-                                            <div class="faint small">Scope: @g.Scope</div>
-                                        </div>
-                                        <div class="right">
-                                            <span class="badge @(g.ExpiringWithin24h ? "warn" : "")" style="font-size:10px">@FormatTimeRemaining(g.EndsAt)</span>
-                                        </div>
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </div>
-
-                    <div>
-                        <div class="insight-subhead">Recent blocked queries</div>
-                        @if (insights is null || insights.RecentDenials.Count == 0)
-                        {
-                            <div class="small muted">No blocked queries in the last @(windowDays) days.</div>
-                        }
-                        else
-                        {
-                            <div class="insight-list">
-                                @foreach (var d in insights.RecentDenials)
-                                {
-                                    <div class="insight-list-row" style="flex-direction:column;align-items:flex-start;gap:3px">
-                                        <div class="row-inline" style="width:100%;justify-content:space-between">
-                                            <b>@d.DatabaseName</b>
-                                            <span class="faint small">@Ago(d.Timestamp)</span>
-                                        </div>
-                                        <div class="small muted">@d.Reason</div>
-                                    </div>
-                                }
-                            </div>
-                        }
-                    </div>
-                </div>
-            }
         </div>
     </div>
 </div>
@@ -343,11 +216,20 @@
     private List<QueryHistory> recent = [];
     private UserInsightsDto? insights;
     private int activeGrants, expiring, openRequests, pendingApprovals, unread;
-    private int windowDays = 7;
     private string firstName = "";
     private string dbSearch = "";
-    private string rightTab = "activity";
-    private bool showOnboarding;
+    private bool showOnboarding, replayTour, dashboardReady;
+
+    [SupplyParameterFromQuery(Name = "tour")] public string? TourQuery { get; set; }
+
+    protected override void OnParametersSet()
+    {
+        if (TourQuery == "1" && !showOnboarding)
+        {
+            replayTour = true;
+            showOnboarding = true;
+        }
+    }
 
     private List<ManagedDatabase> FilteredDatabases => string.IsNullOrWhiteSpace(dbSearch)
         ? databases
@@ -356,37 +238,12 @@
             d.Environment.Contains(dbSearch.Trim(), StringComparison.OrdinalIgnoreCase) ||
             DatabaseEngineInfo.GetDisplayName(d.Engine).Contains(dbSearch.Trim(), StringComparison.OrdinalIgnoreCase)).ToList();
 
-    private int AlertIndicatorCount => (insights?.ExpiringWithin24hCount ?? 0) + (insights?.RecentDenials.Count ?? 0);
-
-    private IReadOnlyList<BreakdownSegment> CapabilitySegments
-    {
-        get
-        {
-            if (insights is null || insights.DatabaseAccess.Count == 0) return [];
-            var writeCount = insights.DatabaseAccess.Count(d => d.CanWrite);
-            var readOnlyCount = insights.DatabaseAccess.Count(d => d.CanRead && !d.CanWrite);
-            var otherCount = Math.Max(0, insights.DatabaseAccess.Count - writeCount - readOnlyCount);
-            var list = new List<BreakdownSegment>
-            {
-                new("Read-only", readOnlyCount, "ok"),
-                new("Read/Write", writeCount, "warn")
-            };
-            if (otherCount > 0) list.Add(new("Metadata/Export", otherCount, "info"));
-            return list;
-        }
-    }
-
     protected override async Task OnLoadAsync()
     {
         var rawName = UserName.Split('@')[0];
         firstName = rawName.Length > 0 ? char.ToUpper(rawName[0]) + rawName[1..] : rawName;
         await LoadDashboardAsync(bypassCache: false);
-    }
-
-    private async Task ChangeWindowAsync(int days)
-    {
-        windowDays = days;
-        insights = await InsightsSvc.GetUserInsightsAsync(UserId, windowDays);
+        dashboardReady = true;
     }
 
     private async Task LoadDashboardAsync(bool bypassCache)
@@ -394,13 +251,13 @@
         databases = await Permissions.GetAccessibleDatabasesAsync(UserId);
         dbNameLookup = databases.ToDictionary(d => d.Id, d => d.Name);
         unread = await Notifications.UnreadCountAsync(UserId);
-        insights = await InsightsSvc.GetUserInsightsAsync(UserId, windowDays, bypassCache);
+        insights = await InsightsSvc.GetUserInsightsAsync(UserId, 7, bypassCache);
         accessLookup = insights.DatabaseAccess.ToDictionary(a => a.DatabaseId);
 
         await using var db = await DbFactory.CreateDbContextAsync();
         var profile = await db.Users.AsNoTracking().Where(u => u.Id == UserId).Select(u => new { u.DisplayName, u.OnboardingCompleted }).FirstOrDefaultAsync();
         if (!string.IsNullOrWhiteSpace(profile?.DisplayName)) firstName = profile.DisplayName;
-        showOnboarding = profile is { OnboardingCompleted: false };
+        showOnboarding = showOnboarding || replayTour || profile is { OnboardingCompleted: false };
         activeGrants = insights.ActiveGrantCount;
         expiring = insights.ExpiringWithin24hCount;
         openRequests = await db.AccessRequests.CountAsync(r => r.RequesterId == UserId && r.Status == RequestStatus.Pending)
@@ -418,20 +275,6 @@
         return $"{readOnlyCount} read-only · {writeCount} write";
     }
 
-    private string GetExecutionHint()
-    {
-        if (insights is null || insights.Executions.Total == 0) return "no runs in window";
-        return $"{insights.Executions.SuccessRate}% ok · avg {insights.Executions.AvgLatencyMs} ms";
-    }
-
-    private static string FormatTimeRemaining(DateTimeOffset endsAt)
-    {
-        var diff = endsAt - DateTimeOffset.UtcNow;
-        if (diff.TotalMinutes < 60) return $"{Math.Max(1, (int)diff.TotalMinutes)}m left";
-        if (diff.TotalHours < 24) return $"{(int)diff.TotalHours}h left";
-        return $"{(int)diff.TotalDays}d left";
-    }
-
     private static string Greeting()
     {
         var hour = DateTime.Now.Hour;
@@ -446,5 +289,11 @@
         return sql.Length > 80 ? sql[..77] + "…" : sql;
     }
 
-    private void OnOnboardingDone() => showOnboarding = false;
+    private void OnOnboardingDone()
+    {
+        showOnboarding = false;
+        replayTour = false;
+        if (TourQuery == "1")
+            Nav.NavigateTo(Nav.GetUriWithQueryParameter("tour", (string?)null), replace: true);
+    }
 }

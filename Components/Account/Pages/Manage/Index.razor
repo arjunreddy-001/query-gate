@@ -10,6 +10,7 @@
 @inject IdentityRedirectManager RedirectManager
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject Microsoft.Extensions.Caching.Memory.IMemoryCache Cache
+@inject UserProfileEvents ProfileEvents
 
 <PageTitle>Profile</PageTitle>
 
@@ -211,8 +212,8 @@
                 RedirectManager.RedirectToCurrentPageWithStatus("Error: Failed to update profile.", HttpContext);
                 return;
             }
-            Cache.Remove($"layout:user:{user.Id}:true");
-            Cache.Remove($"layout:user:{user.Id}:false");
+            LayoutUserCache.Invalidate(Cache, user.Id);
+            ProfileEvents.Publish(user.Id, normalizedDisplayName, normalizedAvatar);
         }
 
         var targetDefaultSlug = string.IsNullOrWhiteSpace(Input.DefaultWorkspaceSlug) ? "default" : Input.DefaultWorkspaceSlug;

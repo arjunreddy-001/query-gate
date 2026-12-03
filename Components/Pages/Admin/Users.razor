@@ -62,6 +62,7 @@
                 <td>@Local(u.ExpiresAt)</td>
                 <td>@(u.TimeoutOverrideSeconds?.ToString() ?? "default")</td>
                 <td class="right nowrap">
+                    <button class="btn btn-sm btn-primary" disabled="@lockedByPlatformRole" @onclick="() => grantingUser = u" title="Grant access to databases"><Icon Name="key" />Grant access</button>
                     <button class="btn btn-sm" disabled="@lockedByPlatformRole" @onclick="() => Edit(u)">Edit</button>
                     <button class="btn btn-sm" disabled="@lockedByPlatformRole" @onclick="() => Reset(u)">Reset pwd</button>
                     @if (u.Id != UserId) { <button class="btn btn-sm @(u.IsActive ? "btn-danger" : "btn-primary")" disabled="@lockedByPlatformRole" @onclick="() => PromptToggle(u)">@(u.IsActive ? "Deactivate" : "Activate")</button> }
@@ -99,10 +100,24 @@
             <div class="field"><label>Display name (optional)</label><input type="text" @bind="newName" /></div>
             <div class="field"><label>Role</label><select @bind="newRole">@foreach (var r in AllRoles) { <option value="@r">@r</option> }</select></div>
             <div class="field"><label>Account expires (optional)</label><input type="datetime-local" @bind="newExpiry" /></div>
+            <div class="field">
+                <label class="check"><input type="checkbox" @bind="grantOnCreate" /><span>Grant database access now</span></label>
+            </div>
+            @if (grantOnCreate)
+            {
+                <AccessGrantPicker Selection="newAccess" />
+            }
         </div>
         <div class="modal-foot"><button class="btn" @onclick="() => creating = false">Cancel</button><button class="btn btn-primary" @onclick="Create">Create</button></div>
     </div></div>
 }
+
+<GrantAccessDialog Open="@(grantingUser is not null)"
+                   UserId="@grantingUser?.Id"
+                   UserLabel="@(grantingUser?.DisplayName ?? grantingUser?.Email)"
+                   Actor="Me"
+                   OnClose="() => grantingUser = null"
+                   OnApplied="msg => Say(msg)" />
 
 @if (editing is not null)
 {
@@ -125,7 +140,10 @@
     private string? secret;
     private DateTime? newExpiry, editExpiry;
     private int? editTimeout;
-    private bool creating;
+    private bool creating, grantOnCreate;
+    private readonly AccessGrantSelection newAccess = new();
+    private ApplicationUser? grantingUser;
+    [Inject] private AccessConfigurationService AccessConfig { get; set; } = default!;
     private ApplicationUser? editing, confirmingDeactivateUser;
     private bool confirmingBulkDeactivate;
 
@@ -155,7 +173,23 @@
     {
         var result = await UserAdmin.CreateAsync(Me, newEmail.Trim(), newName.Trim(), newRole, newExpiry is null ? null : new DateTimeOffset(newExpiry.Value));
         Say(result, "User created.");
-        if (result.Ok) { secret = result.Value; secretFor = newEmail; creating = false; newEmail = newName = ""; newExpiry = null; await Load(); }
+        if (!result.Ok) return;
+        var email = newEmail.Trim();
+        if (grantOnCreate && newAccess.HasAccessToGrant)
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var created = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Email == email);
+            if (created is null)
+            {
+                Say(OpResult.Fail("User created, but access could not be granted. Use Grant access on the user row."), "");
+            }
+            else
+            {
+                var grant = await AccessConfig.GrantUserAccessAsync(Me, created.Id, newAccess.DatabaseIds, newAccess.Codes(), newAccess.Expires);
+                Say(grant, $"User created with access to {grant.Value} database(s).");
+            }
+        }
+        secret = result.Value; secretFor = email; creating = false; newEmail = newName = ""; newExpiry = null; grantOnCreate = false; newAccess.Reset(); await Load();
     }
 
     private async Task Reset(ApplicationUser u)

@@ -173,4 +173,33 @@ public class SaveGrantsTests
         var action = $"Export{format}";
         Assert.Equal(expectedAction, action);
     }
+
+    [Fact]
+    public async Task GrantUserAccess_MakesDatabasesAccessible_EvenAfterEmptyCachedLookup()
+    {
+        var factory = new ServiceCollection()
+            .AddDbContextFactory<ApplicationDbContext>(o => o.UseInMemoryDatabase("GrantUserAccess_" + Guid.NewGuid()))
+            .BuildServiceProvider()
+            .GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
+        var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        var permissions = new PermissionService(factory, cache);
+        var audit = new AuditService(factory, Microsoft.Extensions.Logging.Abstractions.NullLogger<AuditService>.Instance);
+        var svc = new AccessConfigurationService(factory, null!, audit, permissionService: permissions, cache: cache);
+
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            foreach (var id in ids)
+                db.ManagedDatabases.Add(new ManagedDatabase { Id = id, Name = "db" + id.ToString("N")[..4], Environment = "Dev", EncryptedConnectionString = "x" });
+            await db.SaveChangesAsync();
+        }
+
+        Assert.Empty(await permissions.GetAccessibleDatabasesAsync("user-x"));
+
+        var result = await svc.GrantUserAccessAsync(Actor, "user-x", ids, Perm.AccessPresets[0].Codes);
+
+        Assert.True(result.Ok, result.Error);
+        Assert.Equal("2", result.Value);
+        Assert.Equal(2, (await permissions.GetAccessibleDatabasesAsync("user-x")).Count);
+    }
 }

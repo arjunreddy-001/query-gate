@@ -53,12 +53,12 @@
             <h2>Effective permissions</h2>
             <div class="actions">
                 <select @bind="selectedDb" @bind:after="LoadEffective" style="min-width:min(220px, 100%);max-width:100%">
-                    @foreach (var d in allDatabases) { <option value="@d.Id">@d.Name (@d.Environment) · @DatabaseEngineInfo.GetDisplayName(d.Engine)</option> }
+                    @foreach (var d in accessibleDatabases) { <option value="@d.Id">@d.Name (@d.Environment) · @DatabaseEngineInfo.GetDisplayName(d.Engine)</option> }
                 </select>
             </div>
         </div>
         <div class="card-pad">
-            @if (effective.Count == 0) { <div class="muted">Select a database.</div> }
+            @if (effective.Count == 0) { <div class="muted">@(accessibleDatabases.Count == 0 ? "You do not have access to any database yet. Request access below." : "Select a database.")</div> }
             else
             {
                 var allowedCount = effective.Count(p => p.IsAllowed);
@@ -112,8 +112,8 @@
     </div>
 
     <div class="card">
-        <div class="card-head"><h2>Time-limited grants</h2></div>
-        @if (grants.Count == 0) { <div class="empty">No temporary grants.</div> }
+        <div class="card-head"><h2>Direct grants</h2></div>
+        @if (grants.Count == 0) { <div class="empty">No direct grants. Access granted through your role appears in Effective permissions above.</div> }
         else
         {
             <div class="table-wrap"><table>
@@ -149,8 +149,21 @@
                                     <span class="muted small">All objects</span>
                                 }
                             </td>
-                            <td><span class="@(g.EndsAt < DateTimeOffset.UtcNow.AddHours(24) ? "badge warn" : "")">@Local(g.EndsAt)</span></td>
-                            <td class="right"><button class="btn btn-sm" @onclick="() => Extend(g)">Request extension</button></td>
+                            <td>@if (g.EndsAt is { } endsAt)
+                                {
+                                    <span class="@(endsAt < DateTimeOffset.UtcNow.AddHours(24) ? "badge warn" : "")">@Local(endsAt)</span>
+                                }
+                                else
+                                {
+                                    <span class="badge ok">Permanent</span>
+                                }
+                            </td>
+                            <td class="right">
+                                @if (g.EndsAt is not null)
+                                {
+                                    <button class="btn btn-sm" @onclick="() => Extend(g)">Request extension</button>
+                                }
+                            </td>
                         </tr>
                     }
                 </tbody>
@@ -347,6 +360,7 @@
 
 @code {
     private List<ManagedDatabase> allDatabases = [];
+    private List<ManagedDatabase> accessibleDatabases = [];
     private List<EffectivePermission> effective = [];
     private EffectivePermission? viewingEffective;
     private List<PermissionGrant> grants = [];
@@ -380,7 +394,9 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         allDatabases = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).OrderBy(d => d.Name).ToListAsync();
-        if (allDatabases.Count > 0) selectedDb = reqDb = allDatabases[0].Id;
+        accessibleDatabases = await Permissions.GetAccessibleDatabasesAsync(UserId);
+        if (allDatabases.Count > 0) reqDb = allDatabases[0].Id;
+        selectedDb = accessibleDatabases.Count > 0 ? accessibleDatabases[0].Id : Guid.Empty;
         await Refresh();
     }
 
@@ -388,7 +404,7 @@
     {
         await using var db = await DbFactory.CreateDbContextAsync();
         var now = DateTimeOffset.UtcNow;
-        grants = await db.PermissionGrants.AsNoTracking().Where(g => g.UserId == UserId && g.EndsAt > now && g.Effect == PermissionEffect.Allow).OrderBy(g => g.EndsAt).ToListAsync();
+        grants = await db.PermissionGrants.AsNoTracking().Where(g => g.UserId == UserId && (g.EndsAt == null || g.EndsAt > now) && g.Effect == PermissionEffect.Allow).OrderBy(g => g.EndsAt == null).ThenBy(g => g.EndsAt).ToListAsync();
         requests = await db.AccessRequests.AsNoTracking().Where(r => r.RequesterId == UserId).OrderByDescending(r => r.CreatedAt).Take(30).ToListAsync();
         await LoadEffective();
     }

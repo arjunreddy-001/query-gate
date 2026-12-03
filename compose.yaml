@@ -35,6 +35,7 @@ services:
       BootstrapAdmin__Password: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
       Database__ApplyMigrationsOnStartup: "${APPLY_MIGRATIONS:-true}"
       DataProtection__KeyPath: /var/query-gate/keys
+      Landing__DefaultPage: "${LANDING_DEFAULT_PAGE:-home}"
     volumes:
       - data-protection-keys:/var/query-gate/keys
 

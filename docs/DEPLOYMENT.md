@@ -38,6 +38,7 @@ Use the [Docker Compose guide](./DOCKER.md) for quickstart instructions with bun
    | `Jwt__Key` | Independent, persistent JWT signing secret |
    | `BootstrapAdmin__Email`, `BootstrapAdmin__Password` | Initial administrator credentials |
    | `DataProtection__KeyPath` | Persistent writable directory, for example `C:\QueryGate\keys` |
+   | `Landing__DefaultPage` | `home` (default) shows the landing page at the site root, `signin` sends visitors straight to the sign in page. A SuperAdmin can override this later in Platform settings. |
    | `Database__ApplyMigrationsOnStartup` | `true` only while applying migrations |
 
 5. Start the site and check application and IIS logs. Sign in over HTTPS, then remove bootstrap credentials, disable startup migrations and recycle the pool. Check `/health` and test the query workspace. If sign-in or interactivity fails, check PostgreSQL connectivity, certificate trust, WebSockets and the app pool identity's permissions.

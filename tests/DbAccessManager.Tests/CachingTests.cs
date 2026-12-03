@@ -16,6 +16,25 @@ public class CachingTests
     private static readonly Actor TestActor = new("admin1", "admin@example.com", "127.0.0.1", "TestAgent");
 
     [Fact]
+    public void LayoutUserCache_Invalidate_RemovesBothRoleVariantsForOnlyTheChangedUser()
+    {
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        foreach (var isSuperAdmin in new[] { false, true })
+        {
+            cache.Set(LayoutUserCache.Key("changed-user", isSuperAdmin), "old avatar");
+            cache.Set(LayoutUserCache.Key("other-user", isSuperAdmin), "other avatar");
+        }
+
+        LayoutUserCache.Invalidate(cache, "changed-user");
+
+        foreach (var isSuperAdmin in new[] { false, true })
+        {
+            Assert.False(cache.TryGetValue(LayoutUserCache.Key("changed-user", isSuperAdmin), out _));
+            Assert.Equal("other avatar", cache.Get<string>(LayoutUserCache.Key("other-user", isSuperAdmin)));
+        }
+    }
+
+    [Fact]
     public void TenantLookupCache_StoresAndRetrieves_BySlugAndDomain()
     {
         var cache = new TenantLookupCache();

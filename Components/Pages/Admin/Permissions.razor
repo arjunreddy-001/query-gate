@@ -10,7 +10,12 @@
 
 <PageTitle>Permissions · Query Gate</PageTitle>
 
-<div class="page-head"><div><h1>Permissions</h1><p>Role and user grants per database. User rules override role rules; deny wins.</p></div></div>
+<div class="page-head">
+    <div><h1>Permissions</h1><p>Role and user grants per database. User rules override role rules; deny wins.</p></div>
+    <div class="actions"><button class="btn btn-primary" @onclick="() => bulkGrantOpen = true"><Icon Name="key" />Grant user access</button></div>
+</div>
+
+<GrantAccessDialog Open="bulkGrantOpen" Users="users" Actor="Me" OnClose="() => bulkGrantOpen = false" OnApplied="OnBulkGranted" />
 
 <div class="card card-pad" style="margin-bottom:16px">
     <div class="row-inline">
@@ -897,6 +902,14 @@
             }
         }
         finally { permissionsLoading = false; }
+    }
+
+    private bool bulkGrantOpen;
+
+    private async Task OnBulkGranted(string message)
+    {
+        Say(message);
+        await Load();
     }
 
     private async Task Add()

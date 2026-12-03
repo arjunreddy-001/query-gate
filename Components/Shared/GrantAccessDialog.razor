@@ -1,0 +1,69 @@
+@inject AccessConfigurationService AccessConfig
+
+@if (Open)
+{
+    <div class="modal-back"><div class="modal" style="max-width:640px">
+        <div class="modal-head"><h2>Grant database access@(string.IsNullOrEmpty(UserLabel) ? "" : $" to {UserLabel}")</h2></div>
+        <div class="modal-body">
+            @if (Users is not null)
+            {
+                <div class="field">
+                    <label>User</label>
+                    <select @bind="chosenUserId">
+                        <option value="">Select user...</option>
+                        @foreach (var u in Users) { <option value="@u.Id">@(u.DisplayName ?? u.Email) (@u.Email)</option> }
+                    </select>
+                </div>
+            }
+            <AccessGrantPicker Selection="selection" />
+            @if (error is not null) { <div class="alert bad">@error</div> }
+        </div>
+        <div class="modal-foot">
+            <button class="btn" @onclick="CloseAsync">Cancel</button>
+            <button class="btn btn-primary" disabled="@(busy || !selection.HasAccessToGrant)" @onclick="ApplyAsync">Grant access</button>
+        </div>
+    </div></div>
+}
+
+@code {
+    [Parameter] public bool Open { get; set; }
+    [Parameter] public string? UserId { get; set; }
+    [Parameter] public string? UserLabel { get; set; }
+    [Parameter] public IEnumerable<ApplicationUser>? Users { get; set; }
+    [Parameter, EditorRequired] public Actor Actor { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnApplied { get; set; }
+
+    private readonly AccessGrantSelection selection = new();
+    private string chosenUserId = "";
+    private string? error;
+    private bool busy, wasOpen;
+
+    protected override void OnParametersSet()
+    {
+        if (Open && !wasOpen)
+        {
+            selection.Reset();
+            chosenUserId = "";
+            error = null;
+        }
+        wasOpen = Open;
+    }
+
+    private async Task CloseAsync() => await OnClose.InvokeAsync();
+
+    private async Task ApplyAsync()
+    {
+        var target = UserId ?? chosenUserId;
+        if (string.IsNullOrWhiteSpace(target)) { error = "Select a user."; return; }
+        busy = true;
+        try
+        {
+            var result = await AccessConfig.GrantUserAccessAsync(Actor, target, selection.DatabaseIds, selection.Codes(), selection.Expires);
+            if (!result.Ok) { error = result.Error; return; }
+            await OnApplied.InvokeAsync($"Access granted on {result.Value} database(s).");
+            await OnClose.InvokeAsync();
+        }
+        finally { busy = false; }
+    }
+}

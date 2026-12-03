@@ -87,7 +87,7 @@ Permissions flagged as _dangerous_ (CREATE/ALTER/DROP/TRUNCATE, DYNAMIC_SQL, LIN
 
 Overview of your accessible databases, personal query insights (`7d`, `14d`, `30d`), access capabilities, expiring grants, and recent activity. **Your databases** shows live health status and effective access pills (`Read-only`, `Read/Write`, `Export`, `Unmask`). Switch the right panel to **Insights & grants** to review your access posture, most queried databases, expiring temporary grants, and recent blocked query reasons. **Recent runs** lists your latest queries; click **Re-run** to open the SQL in a new query workspace tab (History panel opens automatically).
 
-The first time you sign in, a short **getting started tour** walks through the workspace, object explorer, run shortcuts, and the command palette. You can skip it anytime. Dismissing or finishing the tour does not show again for your account.
+The first time you sign in, a short **getting started tour** introduces the dashboard, navigation, theme and command palette. Administrators also explore the Access menu after pinning the sidebar, or opening it on a narrow screen. Switching theme is optional. You can close the tour anytime and restart it from **Take the product tour** in your account menu.
 
 Under **Account settings → Profile**, choose a **display name** and **avatar color** for your initials in the top bar.
 

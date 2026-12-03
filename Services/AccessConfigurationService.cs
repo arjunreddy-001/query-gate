@@ -313,6 +313,25 @@ public sealed class AccessConfigurationService(
         }
     }
 
+    public async Task<OpResult> GrantUserAccessAsync(
+        Actor actor,
+        string userId,
+        IEnumerable<Guid> databaseIds,
+        IEnumerable<string> permissionCodes,
+        DateTime? ends = null)
+    {
+        var codes = permissionCodes.ToList();
+        if (codes.Count == 0) return OpResult.Fail("Select at least one permission.");
+        var granted = 0;
+        foreach (var databaseId in databaseIds.Distinct())
+        {
+            var result = await SaveGrantsAsync(actor, databaseId, null, userId, codes, [], PermissionEffect.Allow, ends: ends);
+            if (!result.Ok) return OpResult.Fail($"Granted {granted} database(s) before failing: {result.Error}");
+            granted++;
+        }
+        return OpResult.Success(granted.ToString());
+    }
+
     public async Task<OpResult> SaveGrantsAsync(
         Actor actor,
         Guid databaseId,

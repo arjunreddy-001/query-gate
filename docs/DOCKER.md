@@ -89,6 +89,7 @@ cp .env.example .env
 | `BOOTSTRAP_ADMIN_EMAIL`    | Optional admin email / SuperAdmin promotion for `/platform/tenants`      | (empty)                               |
 | `BOOTSTRAP_ADMIN_PASSWORD` | Optional headless admin password (leave empty for web setup wizard)      | (empty)                               |
 | `APPLY_MIGRATIONS`         | Apply EF Core migrations on startup                                      | `true`                                |
+| `LANDING_DEFAULT_PAGE`     | Page shown at the site root: `home` or `signin` (SuperAdmin can override in Platform settings) | `home`                |
 
 ### Using an External PostgreSQL Database
 

@@ -1,0 +1,82 @@
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
+@using Microsoft.EntityFrameworkCore
+
+<div class="field">
+    <label>Databases <span class="muted small">(@Selection.DatabaseIds.Count selected)</span></label>
+    @if (databases.Count == 0)
+    {
+        <div class="muted small">No active databases are registered yet.</div>
+    }
+    else
+    {
+        @if (databases.Count > 6)
+        {
+            <input type="search" placeholder="Filter databases..." @bind="filter" @bind:event="oninput" style="margin-bottom:6px" />
+        }
+        <div class="grant-db-list">
+            @foreach (var env in Visible.GroupBy(d => d.Environment).OrderBy(g => g.Key))
+            {
+                <div class="grant-db-env">
+                    <label class="check"><input type="checkbox" checked="@env.All(d => Selection.DatabaseIds.Contains(d.Id))" @onchange="e => ToggleEnv(env, (bool)e.Value!)" /><b>@env.Key</b></label>
+                </div>
+                @foreach (var d in env)
+                {
+                    <label class="check grant-db-row">
+                        <input type="checkbox" checked="@Selection.DatabaseIds.Contains(d.Id)" @onchange="e => Toggle(d.Id, (bool)e.Value!)" />
+                        <span>@d.Name</span>
+                        <span class="badge @DatabaseEngineInfo.GetBadgeClass(d.Engine)" style="font-size:10px;padding:0 5px">@DatabaseEngineInfo.GetDisplayName(d.Engine)</span>
+                    </label>
+                }
+            }
+        </div>
+    }
+</div>
+<div class="field">
+    <label>Access level</label>
+    <select @bind="Selection.PresetKey">
+        @foreach (var p in Perm.AccessPresets) { <option value="@p.Key">@p.Label: @p.Description</option> }
+        <option value="custom">Custom permissions</option>
+    </select>
+    @if (Selection.PresetKey == "custom")
+    {
+        <div class="toolbar flex-wrap" style="gap:8px;margin-top:8px">
+            @foreach (var code in Perm.Catalog)
+            {
+                <label class="check" title="@Perm.Description(code)">
+                    <input type="checkbox" checked="@Selection.CustomCodes.Contains(code)" @onchange="e => ToggleCode(code, (bool)e.Value!)" />
+                    <span>@Perm.Label(code)</span>
+                </label>
+            }
+        </div>
+    }
+</div>
+<div class="field">
+    <label>Access expires (optional)</label>
+    <input type="datetime-local" @bind="Selection.Expires" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public AccessGrantSelection Selection { get; set; } = new();
+
+    private List<ManagedDatabase> databases = [];
+    private string filter = "";
+
+    private IEnumerable<ManagedDatabase> Visible => string.IsNullOrWhiteSpace(filter)
+        ? databases
+        : databases.Where(d => d.Name.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase) || d.Environment.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        databases = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).OrderBy(d => d.Environment).ThenBy(d => d.Name).ToListAsync();
+    }
+
+    private void Toggle(Guid id, bool on) { if (on) Selection.DatabaseIds.Add(id); else Selection.DatabaseIds.Remove(id); }
+
+    private void ToggleEnv(IGrouping<string, ManagedDatabase> env, bool on)
+    {
+        foreach (var d in env) Toggle(d.Id, on);
+    }
+
+    private void ToggleCode(string code, bool on) { if (on) Selection.CustomCodes.Add(code); else Selection.CustomCodes.Remove(code); }
+}

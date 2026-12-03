@@ -46,6 +46,23 @@ else
         </div>
 
         <div class="card">
+            <div class="card-head"><h3>Default Landing Page</h3></div>
+            <div class="card-pad">
+                <p class="muted small" style="margin-bottom:14px">
+                    Choose what visitors see when they open the application URL. Signed-in users always go to their dashboard.
+                </p>
+                <div class="field">
+                    <label>Opening page</label>
+                    <select @bind="defaultLanding">
+                        <option value="">Use deployment setting (Landing__DefaultPage, default home)</option>
+                        <option value="home">Landing / home page</option>
+                        <option value="signin">Sign in page</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
             <div class="card-head"><h3>Custom Domain Governance</h3></div>
             <div class="card-pad">
                 <p class="muted small" style="margin-bottom:14px">
@@ -74,6 +91,7 @@ else
     private string maintenanceMessage = "";
     private string enforceAllowlist = "false";
     private string allowedSuffixes = "";
+    private string defaultLanding = "";
 
     protected override async Task OnLoadAsync()
     {
@@ -81,6 +99,7 @@ else
         maintenanceMessage = await Cfg.GetPlatformAsync("Platform:MaintenanceMessage");
         enforceAllowlist = await Cfg.GetPlatformAsync("Platform:EnforceDomainAllowlist");
         allowedSuffixes = await Cfg.GetPlatformAsync("Platform:AllowedDomainSuffixes");
+        defaultLanding = await Cfg.GetPlatformAsync("Platform:DefaultLandingPage");
         ready = true;
     }
 
@@ -95,13 +114,14 @@ else
                 : maintenanceMessage.Trim());
             await Cfg.SetPlatformAsync("Platform:EnforceDomainAllowlist", enforceAllowlist);
             await Cfg.SetPlatformAsync("Platform:AllowedDomainSuffixes", allowedSuffixes.Trim());
+            await Cfg.SetPlatformAsync("Platform:DefaultLandingPage", defaultLanding);
 
             await AuditSvc.TryWriteAsync(
                 Me with { TenantId = WellKnownTenants.Platform },
                 "Platform",
                 "UpdatePlatformSettings",
                 "Success",
-                $"maintenance={maintenanceMode}; enforceDomainAllowlist={enforceAllowlist}");
+                $"maintenance={maintenanceMode}; enforceDomainAllowlist={enforceAllowlist}; defaultLanding={defaultLanding}");
             Say("Platform settings saved.");
         }
         finally

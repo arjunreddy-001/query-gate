@@ -159,6 +159,7 @@ builder.Services.AddSingleton<CryptoService>();
 builder.Services.AddSingleton<SettingsService>();
 builder.Services.AddSingleton<AuditService>();
 builder.Services.AddSingleton<AppLogService>();
+builder.Services.AddSingleton<UserProfileEvents>();
 builder.Services.AddSingleton<ILoggerProvider, AppDbLoggerProvider>();
 builder.Services.AddSingleton<PermissionService>();
 builder.Services.AddSingleton<AccessConfigurationService>();

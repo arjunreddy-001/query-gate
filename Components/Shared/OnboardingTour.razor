@@ -1,90 +1,69 @@
+@implements IAsyncDisposable
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
-@inject NavigationManager Nav
+@inject IJSRuntime JS
 @using Microsoft.EntityFrameworkCore
-
-@if (visible)
-{
-    <div class="modal-backdrop onboarding-backdrop" @onclick="DismissAsync">
-        <div class="card onboarding-modal" role="dialog" aria-labelledby="onboarding-title" aria-modal="true" @onclick:stopPropagation>
-            <div class="card-head">
-                <h2 id="onboarding-title" style="margin:0;font-size:1.05rem">@steps[step].Title</h2>
-                <span class="muted small">Step @(step + 1) of @steps.Length</span>
-            </div>
-            <div class="card-pad onboarding-body">
-                <p style="margin:0 0 16px 0;line-height:1.5">@steps[step].Body</p>
-                @if (!string.IsNullOrEmpty(steps[step].Tip))
-                {
-                    <div class="alert" style="margin:0;font-size:12px;padding:10px 12px">
-                        <Icon Name="@steps[step].Icon" /> @steps[step].Tip
-                    </div>
-                }
-            </div>
-            <div class="card-pad onboarding-foot row-inline" style="justify-content:space-between;border-top:1px solid var(--line)">
-                <button type="button" class="btn btn-sm btn-ghost" @onclick="DismissAsync">Skip tour</button>
-                <div class="row-inline" style="gap:8px">
-                    @if (step > 0)
-                    {
-                        <button type="button" class="btn btn-sm" @onclick="Prev">Back</button>
-                    }
-                    @if (step < steps.Length - 1)
-                    {
-                        <button type="button" class="btn btn-sm btn-primary" @onclick="Next">Next</button>
-                    }
-                    else
-                    {
-                        <button type="button" class="btn btn-sm btn-primary" @onclick="FinishAndOpenQuery"><Icon Name="terminal" />Open query workspace</button>
-                    }
-                </div>
-            </div>
-        </div>
-    </div>
-}
 
 @code {
     [Parameter] public string UserId { get; set; } = "";
+    [Parameter] public bool IsAdmin { get; set; }
+    [Parameter] public bool MarkCompleted { get; set; } = true;
     [Parameter] public EventCallback OnCompleted { get; set; }
 
-    private bool visible = true;
-    private int step;
+    private DotNetObjectReference<OnboardingTour>? self;
+    private bool started;
 
-    private readonly Step[] steps =
-    [
-        new("Welcome to Query Gate", "Query Gate is your governed SQL workspace. You run queries through the app, not with shared database passwords. Every execution is permission-checked and audited.", null, "terminal"),
-        new("Browse database objects", "Open the Objects panel beside the editor. Click a table for a starter SELECT, expand columns, or right-click for more actions.", "Use the panel button next to the query tabs if the sidebar is hidden.", "list"),
-        new("Run and format SQL", "Press F5 or Ctrl+Enter to run. Use the Format button or Shift+Alt+F to tidy SQL. Results appear below or beside the editor.", null, "play"),
-        new("Jump anywhere quickly", "Press Ctrl+K (or Cmd+K on Mac) to open the command palette. Jump to pages, switch databases, and open workspace tools.", "Try it from any signed-in page.", "search"),
-        new("You are ready to query", "Open the workspace when you are ready. You can revisit documentation from the sidebar anytime.", null, "check"),
-    ];
+    private sealed record TourStep(string? Element, string Title, string Body, string? Side = null, string? Action = null, bool Finish = false, string? Kind = null);
 
-    private sealed record Step(string Title, string Body, string? Tip, string Icon);
-
-    private void Next() => step = Math.Min(step + 1, steps.Length - 1);
-
-    private void Prev() => step = Math.Max(step - 1, 0);
-
-    private async Task DismissAsync() => await CompleteAsync();
-
-    private async Task FinishAndOpenQuery()
+    private IEnumerable<TourStep> BuildSteps()
     {
-        await CompleteAsync();
-        Nav.NavigateTo("query");
+        yield return new(null, "Welcome to Query Gate", "A quick interactive tour. You run SQL through the app, not with shared database passwords. Every query is permission checked and audited.");
+        yield return new("#app-navigation nav", "Your navigation", "Everything lives in the sidebar: the query workspace, your access, script requests and notifications.", "right", Kind: "navigation");
+        yield return new(".dashboard-db-card", "Your databases", "These are the databases you can use. Each row shows your access level and an Open button.", "top");
+        yield return new("[data-theme-toggle]", "Make it yours", "Switch between light and dark themes whenever you like.", "bottom");
+        yield return new(".topbar-cmd-btn", "Jump anywhere", "Press Ctrl+K (Cmd+K on Mac) from any page to open the command palette and jump to pages or databases.", "bottom");
+        if (IsAdmin)
+        {
+            yield return new("[data-nav-toggle]", "Pin the sidebar", "Keep the sidebar open to explore administration.", "right", "Pin the sidebar to continue.", Kind: "sidebar");
+            yield return new("[data-nav-group-toggle]", "Administration", "Admins manage people and access here. The Access group holds Users, Permissions and the Access matrix.", "right", "Expand Access to continue.", Kind: "access");
+        }
+        yield return new(".hero-actions a.btn-primary", "You are ready", "Open the query workspace to run your first query. You can restart this tour from your account menu.", "bottom", "Click the button to finish the tour.", true);
     }
 
-    private async Task CompleteAsync()
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (string.IsNullOrEmpty(UserId)) { visible = false; await OnCompleted.InvokeAsync(); return; }
-        try
+        if (!firstRender || started) return;
+        started = true;
+        self = DotNetObjectReference.Create(this);
+        var steps = BuildSteps().Select(s => new { element = s.Element, title = s.Title, body = s.Body, side = s.Side, action = s.Action, finish = s.Finish, kind = s.Kind });
+        try { await JS.InvokeVoidAsync("dbamTour.start", steps, self); }
+        catch (JSException) { await FinishAsync(); }
+    }
+
+    [JSInvokable]
+    public async Task OnTourFinished() => await FinishAsync();
+
+    private async Task FinishAsync()
+    {
+        if (MarkCompleted && !string.IsNullOrEmpty(UserId))
         {
-            await using var db = await DbFactory.CreateDbContextAsync();
-            var user = await db.Users.SingleOrDefaultAsync(u => u.Id == UserId);
-            if (user is not null && !user.OnboardingCompleted)
+            try
             {
-                user.OnboardingCompleted = true;
-                await db.SaveChangesAsync();
+                await using var db = await DbFactory.CreateDbContextAsync();
+                var user = await db.Users.SingleOrDefaultAsync(u => u.Id == UserId);
+                if (user is not null && !user.OnboardingCompleted)
+                {
+                    user.OnboardingCompleted = true;
+                    await db.SaveChangesAsync();
+                }
             }
+            catch { /* non-fatal */ }
         }
-        catch { /* non-fatal */ }
-        visible = false;
         await OnCompleted.InvokeAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("dbamTour.stop"); } catch { }
+        self?.Dispose();
     }
 }

@@ -143,6 +143,8 @@
             return;
         }
 
+        if (e.target.closest && e.target.closest('[data-nav-group-toggle]')) return;
+
         var navClose = e.target.closest && e.target.closest('[data-mobile-nav-close],.mobile-nav-backdrop');
         if (navClose) {
             closeMobileNav();

@@ -124,6 +124,7 @@ public sealed class SettingsService(
         ["Platform:MaintenanceMode"] = ("false", "Enable global platform maintenance mode"),
         ["Platform:MaintenanceMessage"] = ("Query Gate is undergoing scheduled maintenance. Please try again shortly.", "Maintenance banner and status message"),
         ["Platform:EnforceDomainAllowlist"] = ("false", "Restrict custom tenant domains to allowed suffixes"),
+        ["Platform:DefaultLandingPage"] = ("", "Page shown at the site root: home, signin, or blank to use the deployment setting Landing:DefaultPage"),
         ["Platform:AllowedDomainSuffixes"] = ("", "Allowed custom domain suffixes (comma-separated, e.g. .company.com, .querygate.io)")
     };
 

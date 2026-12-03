@@ -1,8 +1,13 @@
 @page "/"
+@page "/home"
 @layout PublicLayout
 @rendermode InteractiveServer
 @using Microsoft.AspNetCore.Identity
 @inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Nav
+@inject AuthenticationStateProvider AuthProvider
+@inject SettingsService PlatformSettings
+@inject IConfiguration Config
 
 <PageTitle>Query Gate · Governed SQL access</PageTitle>
 
@@ -1421,6 +1426,16 @@
     protected override async Task OnInitializedAsync()
     {
         hasUsers = await UserManager.Users.AnyAsync();
+
+        var isRoot = string.IsNullOrEmpty(Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0]);
+        if (!isRoot) return;
+
+        var mode = (await PlatformSettings.GetPlatformAsync("Platform:DefaultLandingPage")).Trim();
+        if (mode.Length == 0) mode = (Config["Landing:DefaultPage"] ?? "home").Trim();
+        if (!string.Equals(mode, "signin", StringComparison.OrdinalIgnoreCase)) return;
+
+        var user = (await AuthProvider.GetAuthenticationStateAsync()).User;
+        Nav.NavigateTo(user.Identity?.IsAuthenticated == true ? "/dashboard" : hasUsers ? "/Account/Login" : "/Account/Setup");
     }
 
     // Hero Simulator Methods

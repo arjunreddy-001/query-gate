@@ -10,6 +10,7 @@
 @inject NavigationManager Nav
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NotificationService Notifications
+@inject UserProfileEvents ProfileEvents
 @inject AccessConfigurationService AccessConfig
 @inject ITenantContext TenantContext
 @inject IJSRuntime JS
@@ -32,6 +33,7 @@
             <NavLink class="nav-item" href="dashboard" Match="NavLinkMatch.All"><Icon Name="home" /><span class="lbl">Dashboard</span></NavLink>
             <NavLink class="nav-item" href="query"><Icon Name="terminal" /><span class="lbl">Query workspace</span></NavLink>
             <NavLink class="nav-item" href="access"><Icon Name="key" /><span class="lbl">My access</span></NavLink>
+            <NavLink class="nav-item" href="my-insights"><Icon Name="bar-chart" /><span class="lbl">My insights</span></NavLink>
             <NavLink class="nav-item" href="scripts"><Icon Name="file" /><span class="lbl">Script requests</span></NavLink>
             <NavLink class="nav-item" href="notifications"><Icon Name="bell" /><span class="lbl">Notifications</span> @if (unread > 0) { <span class="count">@unread</span> }</NavLink>
 
@@ -41,35 +43,55 @@
                 @if (isAdmin)
                 {
                     <NavLink class="nav-item" href="admin/approvals"><Icon Name="check" /><span class="lbl">Approvals</span></NavLink>
-                    <NavLink class="nav-item" href="admin/users"><Icon Name="users" /><span class="lbl">Users</span></NavLink>
                 }
                 @if (isAdmin || canViewHealth)
                 {
                     <NavLink class="nav-item" href="admin/databases"><Icon Name="db" /><span class="lbl">Databases</span></NavLink>
                 }
-                @if (isAdmin)
-                {
-                    <NavLink class="nav-item" href="admin/permissions"><Icon Name="shield" /><span class="lbl">Permissions</span></NavLink>
-                }
                 @if (isAdmin || isAuditor)
                 {
                     <NavLink class="nav-item" href="admin/insights"><Icon Name="bar-chart" /><span class="lbl">Insights</span></NavLink>
-                    <NavLink class="nav-item" href="admin/matrix"><Icon Name="grid" /><span class="lbl">Access matrix</span></NavLink>
-                    <NavLink class="nav-item" href="admin/audit"><Icon Name="list" /><span class="lbl">Audit logs</span></NavLink>
+                    var accessExpanded = accessOpen ?? InPath("admin/users", "admin/permissions", "admin/matrix");
+                    <button type="button" class="nav-item nav-group-toggle @(accessExpanded ? "open" : "")" data-nav-group-toggle aria-expanded="@(accessExpanded ? "true" : "false")" @onclick="() => accessOpen = !accessExpanded" @onclick:stopPropagation>
+                        <Icon Name="users" /><span class="lbl">Access</span><span class="nav-caret lbl"><Icon Name="chevron-down" /></span>
+                    </button>
+                    @if (accessExpanded)
+                    {
+                        <div class="nav-sub">
+                            @if (isAdmin)
+                            {
+                                <NavLink class="nav-item" href="admin/users"><Icon Name="users" /><span class="lbl">Users</span></NavLink>
+                                <NavLink class="nav-item" href="admin/permissions"><Icon Name="shield" /><span class="lbl">Permissions</span></NavLink>
+                            }
+                            <NavLink class="nav-item" href="admin/matrix"><Icon Name="grid" /><span class="lbl">Access matrix</span></NavLink>
+                        </div>
+                    }
+                    var logsExpanded = logsOpen ?? InPath("admin/audit", "admin/logs");
+                    <button type="button" class="nav-item nav-group-toggle @(logsExpanded ? "open" : "")" data-nav-group-toggle aria-expanded="@(logsExpanded ? "true" : "false")" @onclick="() => logsOpen = !logsExpanded">
+                        <Icon Name="list" /><span class="lbl">Logs</span><span class="nav-caret lbl"><Icon Name="chevron-down" /></span>
+                    </button>
+                    @if (logsExpanded)
+                    {
+                        <div class="nav-sub">
+                            <NavLink class="nav-item" href="admin/audit"><Icon Name="list" /><span class="lbl">Audit logs</span></NavLink>
+                            @if (isAdmin)
+                            {
+                                <NavLink class="nav-item" href="admin/logs"><Icon Name="activity" /><span class="lbl">Application logs</span></NavLink>
+                            }
+                        </div>
+                    }
                 }
                 @if (isAdmin)
                 {
-                    <NavLink class="nav-item" href="admin/logs"><Icon Name="activity" /><span class="lbl">Application logs</span></NavLink>
                     <NavLink class="nav-item" href="admin/settings"><Icon Name="cog" /><span class="lbl">Settings</span></NavLink>
                 }
             }
-
             @if (isSuperAdmin)
             {
                 <div class="nav-section">Platform</div>
-                <NavLink class="nav-item" href="platform/insights" rel="external"><Icon Name="bar-chart" /><span class="lbl">Platform insights</span></NavLink>
                 <NavLink class="nav-item" href="platform/tenants" rel="external"><Icon Name="grid" /><span class="lbl">Workspaces</span></NavLink>
                 <NavLink class="nav-item" href="platform/operators" rel="external"><Icon Name="shield" /><span class="lbl">Operators</span></NavLink>
+                <NavLink class="nav-item" href="platform/insights" rel="external"><Icon Name="bar-chart" /><span class="lbl">Platform insights</span></NavLink>
                 <NavLink class="nav-item" href="platform/health" rel="external"><Icon Name="activity" /><span class="lbl">Platform health</span></NavLink>
                 <NavLink class="nav-item" href="platform/audit" rel="external"><Icon Name="list" /><span class="lbl">Platform audit</span></NavLink>
                 <NavLink class="nav-item" href="platform/settings" rel="external"><Icon Name="cog" /><span class="lbl">Platform settings</span></NavLink>
@@ -156,6 +178,7 @@
                     {
                         <a href="/select-tenant" rel="external"><Icon Name="users" />Switch workspace</a>
                     }
+                    <a href="dashboard?tour=1"><Icon Name="play" />Take the product tour</a>
                     <a href="Account/Manage"><Icon Name="user" />Account settings</a>
                     <a href="Account/Manage/ChangePassword"><Icon Name="lock" />Change password</a>
                     <form action="/Account/Logout" method="post">
@@ -221,9 +244,23 @@
     private int? idleMinutesLeft;
     private Timer? timer;
     private string? userId;
+    private bool? accessOpen, logsOpen;
+    private string userEmail = "";
     private DotNetObjectReference<MainLayout>? self;
 
     private sealed record CachedLayoutUser(string DisplayName, string AvatarPreset, bool MustChangePassword, List<Tenant> Tenants);
+
+    private bool InPath(params string[] prefixes)
+    {
+        var path = Nav.ToBaseRelativePath(Nav.Uri);
+        return prefixes.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
+    {
+        accessOpen = logsOpen = null;
+        _ = InvokeAsync(StateHasChanged);
+    }
 
     private void CloseMobileNav() => mobileNavOpen = false;
     private void HandleNavKey(KeyboardEventArgs args)
@@ -258,7 +295,8 @@
         }
         roleText = string.Join(", ", user.FindAll(ClaimTypes.Role).Select(c => c.Value).DefaultIfEmpty("Member"));
         var email = user.Identity?.Name ?? "";
-        var layoutCacheKey = $"layout:user:{userId}:{isSuperAdmin}";
+        userEmail = email;
+        var layoutCacheKey = LayoutUserCache.Key(userId, isSuperAdmin);
         CachedLayoutUser? cachedLayout = null;
         if (userId is not null && Cache.TryGetValue(layoutCacheKey, out CachedLayoutUser? hit) && hit is not null && !hit.MustChangePassword)
         {
@@ -324,6 +362,8 @@
 
         unread = await Notifications.UnreadCountAsync(userId!);
         Notifications.UnreadChanged += OnUnreadChanged;
+        ProfileEvents.Changed += OnProfileChanged;
+        Nav.LocationChanged += OnLocationChanged;
         if (RendererInfo.IsInteractive)
         {
             timer = new Timer(async _ =>
@@ -380,12 +420,25 @@
 
     [JSInvokable] public Task OnIdleWarning(int minutes) { idleMinutesLeft = Math.Max(minutes, 1); return InvokeAsync(StateHasChanged); }
     [JSInvokable] public Task OnIdleReset() { idleMinutesLeft = null; return InvokeAsync(StateHasChanged); }
+    private void OnProfileChanged(string changedUserId, string newName, string newAvatar)
+    {
+        if (userId is null || changedUserId != userId) return;
+        var email = userEmail;
+        displayName = ResolveDisplayName(newName, email);
+        avatarPreset = newAvatar;
+        initials = string.Concat(displayName.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(p => char.ToUpperInvariant(p[0])));
+        if (initials.Length == 0) initials = "?";
+        _ = InvokeAsync(StateHasChanged);
+    }
+
     [JSInvokable] public async Task OnIdleExpired() => await JS.InvokeVoidAsync("dbam.submitForm", "idle-logout");
 
     public void Dispose()
     {
         timer?.Dispose();
         Notifications.UnreadChanged -= OnUnreadChanged;
+        ProfileEvents.Changed -= OnProfileChanged;
+        Nav.LocationChanged -= OnLocationChanged;
         self?.Dispose();
     }
 }

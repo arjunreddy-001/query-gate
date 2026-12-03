@@ -8,6 +8,7 @@ using DbAccessManager.Security;
 using DbAccessManager.Services;
 using DbAccessManager.Services.Providers;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -368,12 +369,49 @@ public class InsightsServiceTests : BunitContext
             Assert.Contains("Beta Labs", platformCut.Markup);
         });
 
+        JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
         var homeCut = Render<Home>();
         homeCut.WaitForAssertion(() =>
         {
-            Assert.Contains("My query activity", homeCut.Markup);
             Assert.Contains("Recent runs", homeCut.Markup);
-            Assert.Contains("Insights &amp; grants", homeCut.Markup);
+            Assert.DoesNotContain("My query activity", homeCut.Markup);
+            Assert.DoesNotContain("Insights &amp; grants", homeCut.Markup);
         });
+    }
+
+    [Fact]
+    public async Task DashboardTour_CanReplayAfterCompletion()
+    {
+        await using var h = new InsightsHarness();
+        await h.CreateUserAsync("tour-user", "tour@acme.com", h.Tenant1Id, Roles.Admin);
+        await using (var db = await h.Factory.CreateDbContextAsync())
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == "tour-user");
+            user.OnboardingCompleted = true;
+            await db.SaveChangesAsync();
+        }
+
+        Services.AddSingleton(h.Factory);
+        Services.AddSingleton(h.Insights);
+        Services.AddSingleton(h.Permissions);
+        Services.AddSingleton(h.Notifications);
+        Services.AddSingleton<ITenantContext>(h.TenantCtx);
+        Services.AddSingleton<ITenantContextAccessor>(h.TenantAccessor);
+        Services.AddSingleton<ClientInfo>();
+        Services.AddScoped<ToastService>();
+        Services.AddSingleton<AuthenticationStateProvider>(new TestAuthStateProvider("tour-user", "tour@acme.com", Roles.Admin));
+        JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
+
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("/dashboard?tour=1");
+        var home = Render<Home>();
+        home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTour>()));
+        await home.FindComponent<OnboardingTour>().InvokeAsync(() => home.FindComponent<OnboardingTour>().Instance.OnTourFinished());
+        home.WaitForAssertion(() => Assert.Empty(home.FindComponents<OnboardingTour>()));
+        Assert.Equal("http://localhost/dashboard", nav.Uri);
+
+        nav.NavigateTo("/dashboard?tour=1");
+        home.WaitForAssertion(() => Assert.Single(home.FindComponents<OnboardingTour>()));
+        Assert.Equal(2, JSInterop.Invocations.Count(i => i.Identifier == "dbamTour.start"));
     }
 }
