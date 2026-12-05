@@ -285,7 +285,8 @@ public sealed class InsightsService(
                 health?.LatencyMs));
         }
 
-        var allDbNames = await db.ManagedDatabases.AsNoTracking()
+        var allDbNames = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+            .Where(d => d.TenantId == tenantId || d.IsSystemDatabase)
             .Select(d => new { d.Id, d.Name, d.Environment, d.Engine })
             .ToDictionaryAsync(d => d.Id, ct);
 

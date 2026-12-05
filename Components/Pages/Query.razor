@@ -70,6 +70,16 @@ else
                 <span class="badge" style="background:rgba(255,255,255,0.25);color:#fff">RESTRICTED TARGET</span>
             </div>
         }
+        else if (IsCurrentSystemDb)
+        {
+            <div class="alert info small" style="margin:8px 12px 0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <div class="row-inline" style="gap:8px">
+                    <Icon Name="lock" />
+                    <span><b>READ-ONLY SYSTEM DATABASE:</b> Viewing Query Gate's internal database. Write, DDL, and execution operations are disabled.</span>
+                </div>
+                <span class="badge brand">READ-ONLY</span>
+            </div>
+        }
         <div class="row-inline ws-bar">
             <button class="icon-btn sm" type="button" title="@(sideOpen == true ? "Hide object explorer (Ctrl+\\)" : "Show object explorer (Ctrl+\\)")" aria-label="@(sideOpen == true ? "Hide objects, saved queries and history" : "Show objects, saved queries and history")" aria-controls="workspace-panel" aria-expanded="@(sideOpen == true ? "true" : "false")" @onclick="ToggleSide"><Icon Name="list" /></button>
             @if (Current is not null && databases.FirstOrDefault(d => d.Id == Current.DatabaseId) is { } cd)
@@ -2875,10 +2885,13 @@ else
         await RunCore(false);
     }
 
-    // Production Safeguards
+    // Production & System Safeguards
     private bool IsCurrentProd => Current is not null &&
         databases.FirstOrDefault(d => d.Id == Current.DatabaseId) is { } cd &&
         (cd.Environment.Equals("Production", StringComparison.OrdinalIgnoreCase) || cd.Environment.StartsWith("Prod", StringComparison.OrdinalIgnoreCase));
+
+    private bool IsCurrentSystemDb => Current is not null &&
+        databases.FirstOrDefault(d => d.Id == Current.DatabaseId) is { IsSystemDatabase: true };
 
     private async Task ExecuteConfirmedSafetyRun()
     {

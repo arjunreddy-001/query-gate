@@ -16,7 +16,8 @@ public sealed record CachedDatabaseDescriptor(
     int MaxRows,
     string? IncludedObjects,
     string? ExcludedObjects,
-    string DecryptedConnectionString);
+    string DecryptedConnectionString,
+    bool IsSystemDatabase = false);
 
 public interface IDatabaseCache
 {
@@ -55,7 +56,8 @@ public sealed class DatabaseCache(
             d.MaxRows,
             d.IncludedObjects,
             d.ExcludedObjects,
-            decrypted);
+            decrypted,
+            d.IsSystemDatabase);
 
         if (cache != null)
         {

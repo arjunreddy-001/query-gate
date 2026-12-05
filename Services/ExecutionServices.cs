@@ -83,13 +83,18 @@ public sealed class PermissionService(
         }
 
         var (roleIds, roleNames) = await GetUserRolesAsync(db, userId);
+        var database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == databaseId);
+        if (database is not null && !database.IsSystemDatabase && db.CurrentTenantId is Guid activeTid && activeTid != Guid.Empty && database.TenantId != activeTid)
+        {
+            return [];
+        }
+
         var grants = await db.PermissionGrants.AsNoTracking()
             .Where(g => g.DatabaseId == databaseId && (g.UserId == userId || (g.RoleId != null && roleIds.Contains(g.RoleId))))
             .ToListAsync();
         var roleScopeRules = await GetRoleScopeRulesAsync(db, databaseId, roleIds);
-        var database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == databaseId);
 
-        var rules = BuildRules(database?.ExcludedObjects, grants, roleScopeRules, roleNames);
+        var rules = BuildRules(database?.ExcludedObjects, database?.IsSystemDatabase == true, grants, roleScopeRules, roleNames);
 
         if (cache != null)
         {
@@ -102,14 +107,27 @@ public sealed class PermissionService(
 
     private static List<PermissionRule> BuildRules(
         string? databaseExcludedObjects,
+        bool isSystemDatabase,
         IEnumerable<PermissionGrant> grants,
         IEnumerable<DatabaseRoleScopeRule> roleScopeRules,
         IReadOnlyDictionary<string, string> roleNames)
     {
-        var rules = grants.Select(g => new PermissionRule(
+        var filteredGrants = isSystemDatabase
+            ? grants.Where(g => g.Effect == PermissionEffect.Deny || Perm.IsAllowedOnSystemDatabase(g.PermissionCode))
+            : grants;
+
+        var rules = filteredGrants.Select(g => new PermissionRule(
             g.PermissionCode, g.UserId != null, g.Effect == PermissionEffect.Allow,
             g.RoleId is null ? null : roleNames.GetValueOrDefault(g.RoleId), g.StartsAt, g.EndsAt,
             g.Schema, g.ObjectName)).ToList();
+
+        if (isSystemDatabase && roleNames.Values.Any(r => string.Equals(r, Roles.SuperAdmin, StringComparison.OrdinalIgnoreCase)))
+        {
+            foreach (var code in Perm.SystemDatabaseAllowedCatalog)
+            {
+                rules.Add(new PermissionRule(code, IsUserRule: false, IsAllowed: true, RoleName: Roles.SuperAdmin));
+            }
+        }
 
         // 1. Role-level exclusion rules on this database
         foreach (var rsr in roleScopeRules)
@@ -221,7 +239,14 @@ public sealed class PermissionService(
     public async Task<List<ManagedDatabase>> GetAccessibleDatabasesAsync(string userId, bool includeDisabled = false)
     {
         await using var db = await factory.CreateDbContextAsync();
-        var all = await db.ManagedDatabases.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+        var tenantDbs = await db.ManagedDatabases.AsNoTracking().ToListAsync();
+        var systemDbs = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().Where(d => d.IsSystemDatabase).ToListAsync();
+        var all = tenantDbs
+            .Concat(systemDbs)
+            .GroupBy(d => d.Id)
+            .Select(g => g.First())
+            .OrderBy(d => d.Name)
+            .ToList();
         var candidates = includeDisabled ? all : all.Where(d => d.IsActive).ToList();
         if (candidates.Count == 0) return [];
 
@@ -261,7 +286,7 @@ public sealed class PermissionService(
             {
                 var dbGrants = grantsByDb.GetValueOrDefault(d.Id) ?? [];
                 var dbScopes = scopesByDb.GetValueOrDefault(d.Id) ?? [];
-                var rules = BuildRules(d.ExcludedObjects, dbGrants, dbScopes, roleNames);
+                var rules = BuildRules(d.ExcludedObjects, d.IsSystemDatabase, dbGrants, dbScopes, roleNames);
                 rulesByDb[d.Id] = rules;
 
                 if (cache != null)
@@ -388,7 +413,7 @@ public sealed class ExecutionService(
             try
             {
                 await using var db = await factory.CreateDbContextAsync();
-                databaseName = await db.ManagedDatabases.Where(d => d.Id == databaseId).Select(d => d.Name).FirstOrDefaultAsync();
+                databaseName = await db.ManagedDatabases.IgnoreQueryFilters().Where(d => d.Id == databaseId).Select(d => d.Name).FirstOrDefaultAsync();
             }
             catch
             {
@@ -466,6 +491,7 @@ public sealed class ExecutionService(
                 Environment = dbDesc.Environment,
                 Engine = dbDesc.Engine,
                 IsActive = dbDesc.IsActive,
+                IsSystemDatabase = dbDesc.IsSystemDatabase,
                 DefaultTimeoutSeconds = dbDesc.DefaultTimeoutSeconds,
                 MaxRows = dbDesc.MaxRows,
                 IncludedObjects = dbDesc.IncludedObjects,
@@ -475,7 +501,7 @@ public sealed class ExecutionService(
         }
         else
         {
-            database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == options.DatabaseId, ct);
+            database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == options.DatabaseId, ct);
         }
 
         async Task<ExecutionResult> Deny(string outcome, string reason, GateAnalysis? analysis = null)
@@ -518,7 +544,7 @@ public sealed class ExecutionService(
         }
         if (!database.IsActive) return await Deny("Denied", "This database is disabled.");
 
-        if (!isSystem && db.CurrentTenantId is Guid currentTenantId && database.TenantId != currentTenantId)
+        if (!isSystem && !database.IsSystemDatabase && db.CurrentTenantId is Guid currentTenantId && database.TenantId != currentTenantId)
         {
             var (_, roleNamesForDb) = await permissions.GetUserRolesAsync(db, actor.UserId);
             var superAdmin = roleNamesForDb.Values.Any(r => string.Equals(r, Roles.SuperAdmin, StringComparison.OrdinalIgnoreCase));
@@ -541,6 +567,11 @@ public sealed class ExecutionService(
         {
             foreach (var d in analysis.ParseErrors.Concat(analysis.HardDenials)) result.Denials.Add(d);
             return await Deny("Denied", string.Join(" ", result.Denials), analysis);
+        }
+
+        if (database.IsSystemDatabase && IsSystemDatabaseReadOnlyViolation(analysis))
+        {
+            return await Deny("Denied", "Query Gate's internal database is strictly read-only. Only read queries (SELECT) are permitted.", analysis);
         }
 
         // Database-level inclusion and exclusion guardrails
@@ -798,6 +829,7 @@ public sealed class ExecutionService(
                 Environment = dbDesc.Environment,
                 Engine = dbDesc.Engine,
                 IsActive = dbDesc.IsActive,
+                IsSystemDatabase = dbDesc.IsSystemDatabase,
                 DefaultTimeoutSeconds = dbDesc.DefaultTimeoutSeconds,
                 MaxRows = dbDesc.MaxRows,
                 IncludedObjects = dbDesc.IncludedObjects,
@@ -807,7 +839,7 @@ public sealed class ExecutionService(
         }
         else
         {
-            database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == databaseId, ct);
+            database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == databaseId, ct);
         }
 
         if (database is null)
@@ -848,6 +880,15 @@ public sealed class ExecutionService(
             foreach (var d in analysis.ParseErrors.Concat(analysis.HardDenials)) result.Denials.Add(d);
             result.Outcome = "Denied";
             result.Error = string.Join(" ", result.Denials);
+            await audit.TryWriteAsync(NewAudit(actor, new ExecutionOptions { DatabaseId = databaseId, SqlText = sql }, database, analysis, "Denied", result.Error));
+            return result;
+        }
+
+        if (database.IsSystemDatabase && IsSystemDatabaseReadOnlyViolation(analysis))
+        {
+            result.Outcome = "Denied";
+            result.Error = "Query Gate's internal database is strictly read-only. Explain plans are only permitted for read queries.";
+            result.Denials.Add(result.Error);
             await audit.TryWriteAsync(NewAudit(actor, new ExecutionOptions { DatabaseId = databaseId, SqlText = sql }, database, analysis, "Denied", result.Error));
             return result;
         }
@@ -966,6 +1007,7 @@ public sealed class ExecutionService(
                 Environment = dbDesc.Environment,
                 Engine = dbDesc.Engine,
                 IsActive = dbDesc.IsActive,
+                IsSystemDatabase = dbDesc.IsSystemDatabase,
                 DefaultTimeoutSeconds = dbDesc.DefaultTimeoutSeconds,
                 MaxRows = dbDesc.MaxRows,
                 IncludedObjects = dbDesc.IncludedObjects,
@@ -975,7 +1017,7 @@ public sealed class ExecutionService(
         }
         else
         {
-            database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == options.DatabaseId, ct);
+            database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == options.DatabaseId, ct);
         }
 
         if (database is null)
@@ -1023,6 +1065,12 @@ public sealed class ExecutionService(
         if (!analysis.HasMutatingStatements)
         {
             result.DurationMs = stopwatch.ElapsedMilliseconds;
+            return result;
+        }
+
+        if (database.IsSystemDatabase)
+        {
+            result.Error = "Query Gate's internal database is strictly read-only and cannot be modified.";
             return result;
         }
 
@@ -1338,9 +1386,18 @@ public sealed class ExecutionService(
         provider.RegisterMessageListener(connection, msg => result.Messages.Add(msg));
         await connection.OpenAsync(ct);
 
-        DbTransaction? tx = options.DryRun ? await connection.BeginTransactionAsync(ct) : null;
+        DbTransaction? tx = (options.DryRun || database.IsSystemDatabase) ? await connection.BeginTransactionAsync(ct) : null;
         try
         {
+            if (database.IsSystemDatabase && database.Engine == DatabaseEngine.PostgreSql && tx is not null)
+            {
+                await using var roCmd = connection.CreateCommand();
+                roCmd.Transaction = tx;
+                roCmd.CommandTimeout = timeout;
+                roCmd.CommandText = "SET TRANSACTION READ ONLY;";
+                await roCmd.ExecuteNonQueryAsync(ct);
+            }
+
             foreach (var batch in analysis.Batches)
             {
                 await using var cmd = connection.CreateCommand();
@@ -1393,7 +1450,10 @@ public sealed class ExecutionService(
             if (tx is not null)
             {
                 await tx.RollbackAsync(CancellationToken.None);
-                result.Messages.Add("Dry run: all changes were rolled back.");
+                if (options.DryRun)
+                {
+                    result.Messages.Add("Dry run: all changes were rolled back.");
+                }
             }
         }
         catch
@@ -1401,6 +1461,27 @@ public sealed class ExecutionService(
             if (tx is not null) try { await tx.RollbackAsync(CancellationToken.None); } catch { }
             throw;
         }
+    }
+
+    private static bool IsSystemDatabaseReadOnlyViolation(GateAnalysis analysis)
+    {
+        if (analysis.HasMutatingStatements) return true;
+        if (analysis.Requirements.Any(r => !Perm.IsAllowedOnSystemDatabase(r))) return true;
+        foreach (var stmt in analysis.Statements)
+        {
+            if (stmt.Permission is not null && !Perm.IsAllowedOnSystemDatabase(stmt.Permission)) return true;
+            var t = stmt.Type.ToUpperInvariant();
+            if (t is "INSERT" or "UPDATE" or "DELETE" or "REPLACE" or "MERGE" or "CREATE" or "ALTER" or "DROP" or "TRUNCATE"
+                or "EXECUTE" or "CALL" or "DO" or "PERFORM" or "RENAME" or "SET" or "BEGIN" or "COMMIT" or "START" or "SAVEPOINT"
+                || t.StartsWith("CREATE", StringComparison.Ordinal)
+                || t.StartsWith("ALTER", StringComparison.Ordinal)
+                || t.StartsWith("DROP", StringComparison.Ordinal)
+                || t.StartsWith("TRUNCATE", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static object? Normalize(object? value) => value switch

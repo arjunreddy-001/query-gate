@@ -329,7 +329,8 @@
         try
         {
             await using var db = await DbFactory.CreateDbContextAsync();
-            dbLookup = await db.ManagedDatabases.AsNoTracking()
+            dbLookup = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+                .Where(d => TenantCtx.TenantId == null || d.TenantId == TenantCtx.TenantId || d.IsSystemDatabase)
                 .Select(d => new AuditDbSummary(d.Id, d.Name, d.Environment, d.Engine))
                 .ToDictionaryAsync(d => d.Id);
             rows = await Query(db)
@@ -371,7 +372,8 @@
     private async Task<List<AuditLog>> GetDataForExportAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        dbLookup = await db.ManagedDatabases.AsNoTracking()
+        dbLookup = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+            .Where(d => TenantCtx.TenantId == null || d.TenantId == TenantCtx.TenantId || d.IsSystemDatabase)
             .Select(d => new AuditDbSummary(d.Id, d.Name, d.Environment, d.Engine))
             .ToDictionaryAsync(d => d.Id);
         return await Query(db).Take(10000).ToListAsync();

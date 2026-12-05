@@ -181,7 +181,13 @@
     protected override async Task OnLoadAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        dbs = await db.ManagedDatabases.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+        var tenantDbs = await db.ManagedDatabases.AsNoTracking().ToListAsync();
+        if (IsSuperAdmin)
+        {
+            var sysDbs = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().Where(d => d.IsSystemDatabase).ToListAsync();
+            tenantDbs = tenantDbs.Concat(sysDbs).GroupBy(d => d.Id).Select(g => g.First()).ToList();
+        }
+        dbs = tenantDbs.OrderBy(d => d.Name).ToList();
     }
 
     private async Task Load()

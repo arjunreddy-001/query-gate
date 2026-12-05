@@ -98,7 +98,7 @@
     protected override async Task OnLoadAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        databases = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).OrderBy(d => d.Name).ToListAsync();
+        databases = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive && !d.IsSystemDatabase).OrderBy(d => d.Name).ToListAsync();
         if (databases.Count > 0) dbId = databases[0].Id;
         await Refresh();
     }

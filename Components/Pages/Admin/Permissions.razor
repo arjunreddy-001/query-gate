@@ -51,7 +51,7 @@
         <label class="small muted">Environment</label>
         <select class="perm-filter-control" @bind="filterEnv" @bind:after="OnFilterEnvChanged">
             <option value="">Select environment…</option>
-            @foreach (var env in environments) { <option value="@env.Name">@env.Name</option> }
+            @foreach (var envName in FilterEnvironmentNames) { <option value="@envName">@envName</option> }
         </select>
     </div>
     <div class="field field-gated perm-filter-field" style="cursor:@(!IsEnvSelected ? "pointer" : "default")" @onclick="OnDatabaseFieldClicked">
@@ -281,7 +281,7 @@
         <div class="modal-body">
             <div class="field"><label>Environment</label>
                 <select @bind="modalEnv" @bind:after="OnModalEnvChanged">
-                    @foreach (var env in environments) { <option value="@env.Name">@env.Name</option> }
+                    @foreach (var envName in FilterEnvironmentNames) { <option value="@envName">@envName</option> }
                 </select>
             </div>
             <div class="field"><label>Database</label>
@@ -289,6 +289,15 @@
                     @foreach (var d in ModalFilteredDatabases) { <option value="@d.Id">@d.Name · @DatabaseEngineInfo.GetDisplayName(d.Engine)</option> }
                 </select>
             </div>
+            @if (IsModalSystemDb)
+            {
+                <div class="alert info small" style="display:flex;align-items:flex-start;gap:8px;margin-bottom:10px">
+                    <Icon Name="lock" Style="width:15px;height:15px;flex-shrink:0;margin-top:2px" />
+                    <div>
+                        <b>Read-Only System Database:</b> Query Gate's internal database cannot be modified. Only read permissions (<code>SELECT</code>, <code>VIEW DEFINITION</code>, and <code>EXPORT</code>) can be granted.
+                    </div>
+                </div>
+            }
             <div class="field"><label>Applies to</label>
                 <select @bind="kind" @bind:after="ReloadSelectedPermissions" disabled="@(modalDbId == Guid.Empty)"><option value="role">Role</option><option value="user">User</option></select></div>
             @if (kind == "role")
@@ -322,15 +331,16 @@
                 <div class="check-grid" style="grid-template-columns:1fr 1fr;gap:8px">
                     @foreach (var c in Perm.Catalog.Where(x => !Perm.IsHighRisk(x)))
                     {
-                        <label class="check" style="margin:0">
-                            <input type="checkbox" checked="@selectedCodes.Contains(c)" @onchange="e => ToggleCode(c, (bool)e.Value!)" />
+                        var permDisabled = IsModalSystemDb && !Perm.IsAllowedOnSystemDatabase(c);
+                        <label class="check" style="margin:0;@(permDisabled ? "opacity:0.45;cursor:not-allowed;" : "")" title="@(permDisabled ? "Not available on Query Gate's read-only database." : Perm.Description(c))">
+                            <input type="checkbox" disabled="@permDisabled" checked="@(selectedCodes.Contains(c) && !permDisabled)" @onchange="e => ToggleCode(c, (bool)e.Value!)" />
                             <span>@Perm.Label(c)</span>
                         </label>
                     }
                 </div>
             </fieldset>
 
-            <fieldset class="perm-fieldset perm-fieldset-highrisk">
+            <fieldset class="perm-fieldset perm-fieldset-highrisk" style="@(IsModalSystemDb ? "opacity:0.45;" : "")">
                 <legend class="perm-legend perm-legend-highrisk">
                     <span class="highrisk-icon-wrap"><Icon Name="alert" Style="width:14px;height:14px" /></span>
                     <span>High-Risk Permissions (Requires elevated trust)</span>
@@ -339,8 +349,8 @@
                     @foreach (var c in Perm.Catalog.Where(x => Perm.IsHighRisk(x)))
                     {
                         <div class="perm-check-wrapper highrisk-card">
-                            <label class="check check-highrisk" style="margin:0">
-                                <input type="checkbox" checked="@selectedCodes.Contains(c)" @onchange="e => ToggleCode(c, (bool)e.Value!)" />
+                            <label class="check check-highrisk" style="margin:0;@(IsModalSystemDb ? "cursor:not-allowed;" : "")">
+                                <input type="checkbox" disabled="@IsModalSystemDb" checked="@(selectedCodes.Contains(c) && !IsModalSystemDb)" @onchange="e => ToggleCode(c, (bool)e.Value!)" />
                                 <span class="highrisk-text">@Perm.Label(c)</span>
                                 <span class="badge badge-highrisk" style="margin-left:auto;font-size:10px;padding:1px 5px" title="@Perm.HighRiskReason(c)">High Risk</span>
                             </label>
@@ -352,7 +362,7 @@
                     }
                 </div>
             </fieldset>
-            <div class="field"><label>Or system procedure (SYSPROC:name)</label><input type="text" @bind="customCode" placeholder="optional" /></div>
+            <div class="field"><label>Or system procedure (SYSPROC:name)</label><input type="text" @bind="customCode" disabled="@IsModalSystemDb" placeholder="@(IsModalSystemDb ? "Unavailable on read-only system database" : "optional")" /></div>
             <div class="field"><label>Effect</label>
                 <select @bind="effect"><option value="@PermissionEffect.Allow">Allow</option><option value="@PermissionEffect.Deny">Deny</option></select></div>
             <div class="grid-2">
@@ -484,6 +494,11 @@
 
     private bool IsEnvSelected => !string.IsNullOrWhiteSpace(filterEnv);
     private bool IsDbSelected => dbId != Guid.Empty;
+    private bool IsModalSystemDb => dbs.FirstOrDefault(d => d.Id == modalDbId)?.IsSystemDatabase == true;
+
+    private IEnumerable<string> FilterEnvironmentNames => environments.Select(e => e.Name)
+        .Concat(dbs.Where(d => d.IsSystemDatabase).Select(d => d.Environment))
+        .Distinct(StringComparer.OrdinalIgnoreCase);
 
     private IReadOnlyList<ManagedDatabase> FilteredDatabases =>
         string.IsNullOrWhiteSpace(filterEnv)
@@ -580,6 +595,11 @@
         environments = await db.DatabaseEnvironments.AsNoTracking().OrderBy(e => e.Name).ToListAsync();
         auditRoleIds = (await db.RoleClaims.Where(c => c.ClaimType == AccessConfigurationService.CapabilityClaim && c.ClaimValue == AccessConfigurationService.AuditCapability).Select(c => c.RoleId).ToListAsync()).ToHashSet();
         dbs = await db.ManagedDatabases.AsNoTracking().OrderBy(d => d.Name).ToListAsync();
+        if (IsSuperAdmin)
+        {
+            var sysDbs = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().Where(d => d.IsSystemDatabase).ToListAsync();
+            dbs = dbs.Concat(sysDbs).GroupBy(d => d.Id).Select(g => g.First()).OrderBy(d => d.Name).ToList();
+        }
         if (!roles.Any(r => r.Id == roleId)) roleId = roles.FirstOrDefault()?.Id ?? "";
     }
     private static bool IsAdminRole(Microsoft.AspNetCore.Identity.IdentityRole role) =>
@@ -762,13 +782,18 @@
 
     private void ToggleCode(string permission, bool on)
     {
+        if (IsModalSystemDb && !Perm.IsAllowedOnSystemDatabase(permission))
+        {
+            Say("Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be granted.", true);
+            return;
+        }
         if (on) selectedCodes.Add(permission);
         else selectedCodes.Remove(permission);
     }
 
     private void SelectAllStandard()
     {
-        foreach (var c in Perm.Catalog.Where(x => !Perm.IsHighRisk(x)))
+        foreach (var c in Perm.Catalog.Where(x => !Perm.IsHighRisk(x) && (!IsModalSystemDb || Perm.IsAllowedOnSystemDatabase(x))))
         {
             selectedCodes.Add(c);
         }
@@ -884,8 +909,12 @@
             else q = q.Where(g => g.UserId == userId);
 
             var existingGrants = await q.ToListAsync();
+            var isSystem = dbs.FirstOrDefault(d => d.Id == modalDbId)?.IsSystemDatabase == true;
             initialExistingCodes = existingGrants.Select(g => g.PermissionCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            selectedCodes = new HashSet<string>(initialExistingCodes, StringComparer.OrdinalIgnoreCase);
+            selectedCodes = new HashSet<string>(
+                isSystem ? initialExistingCodes.Where(Perm.IsAllowedOnSystemDatabase) : initialExistingCodes,
+                StringComparer.OrdinalIgnoreCase);
+            if (isSystem) customCode = "";
 
             if (existingGrants.Count > 0)
             {
@@ -979,6 +1008,12 @@
             var rId = kind == "role" ? roleId : null;
             var uId = kind == "user" ? userId : null;
 
+            if (IsModalSystemDb && finalCodes.Any(c => !Perm.IsAllowedOnSystemDatabase(c)))
+            {
+                Say("Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be granted.", true);
+                return;
+            }
+
             var parsedScopes = ObjectScope.ParseList(modalScope);
             var result = await AccessConfig.SaveGrantsAsync(Me, modalDbId, rId, uId, finalCodes, initialExistingCodes, effect, starts, ends, targetScopes: parsedScopes);
             if (!result.Ok)
@@ -1034,6 +1069,12 @@
             if (removingRow is null) return;
             var r = removingRow;
             removingRow = null;
+            var targetDb = dbs.FirstOrDefault(d => d.Id == r.DatabaseId);
+            if (targetDb?.IsSystemDatabase == true && !IsSuperAdmin)
+            {
+                Say("Only SuperAdmins can manage permissions on Query Gate's internal database.", true);
+                return;
+            }
             var ids = r.Grants.Select(x => x.Id).ToList();
             if (ids.Count > 0)
             {

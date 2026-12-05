@@ -326,7 +326,12 @@ public sealed class AccessConfigurationService(
         foreach (var databaseId in databaseIds.Distinct())
         {
             var result = await SaveGrantsAsync(actor, databaseId, null, userId, codes, [], PermissionEffect.Allow, ends: ends);
-            if (!result.Ok) return OpResult.Fail($"Granted {granted} database(s) before failing: {result.Error}");
+            if (!result.Ok)
+            {
+                return granted == 0
+                    ? OpResult.Fail(result.Error ?? "Failed to grant access.")
+                    : OpResult.Fail($"Granted {granted} database(s) before failing: {result.Error}");
+            }
             granted++;
         }
         return OpResult.Success(granted.ToString());
@@ -379,8 +384,39 @@ public sealed class AccessConfigurationService(
                 tc.SetTenant(actorTenantId, db.Tenant?.Slug ?? "", db.Tenant?.Name ?? "");
                 db.Tenant = tc;
             }
-            var targetDb = await db.ManagedDatabases.FirstOrDefaultAsync(d => d.Id == databaseId);
-            if (targetDb is null) return OpResult.Fail("Target database was not found.");
+            var targetDb = await db.ManagedDatabases.IgnoreQueryFilters().FirstOrDefaultAsync(d => d.Id == databaseId);
+            if (targetDb is null || (!targetDb.IsSystemDatabase && db.CurrentTenantId is Guid currentTid && currentTid != Guid.Empty && targetDb.TenantId != currentTid))
+                return OpResult.Fail("Target database was not found.");
+
+            if (targetDb.IsSystemDatabase)
+            {
+                var isSuperAdmin = !string.IsNullOrWhiteSpace(actor?.UserId) && await (
+                    from ur in db.UserRoles
+                    join r in db.Roles on ur.RoleId equals r.Id
+                    where ur.UserId == actor.UserId && r.NormalizedName == "SUPERADMIN"
+                    select ur.UserId).AnyAsync();
+
+                if (!isSuperAdmin)
+                    return OpResult.Fail("Only SuperAdmins can manage permissions on Query Gate's internal database.");
+
+                if (cleanRoleId != null)
+                {
+                    var targetRole = await db.Roles.AsNoTracking().FirstOrDefaultAsync(r => r.Id == cleanRoleId);
+                    if (targetRole is not null && string.Equals(targetRole.Name, Roles.SuperAdmin, StringComparison.OrdinalIgnoreCase))
+                        return OpResult.Fail("SuperAdmin already has built-in read-only access to Query Gate's internal database.");
+                }
+
+                var disallowed = finalCodes.Where(c => !Perm.IsAllowedOnSystemDatabase(c)).ToList();
+                if (disallowed.Count > 0)
+                {
+                    var labels = string.Join(", ", disallowed.Select(Perm.Label));
+                    return OpResult.Fail($"Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be granted ({labels} not allowed).");
+                }
+            }
+
+            var grantTenantId = targetDb.IsSystemDatabase
+                ? (actor?.TenantId is Guid aTid && aTid != Guid.Empty ? aTid : db.CurrentTenantId ?? TenantContextAccessor.FallbackTenantId)
+                : targetDb.TenantId;
 
             var startsAt = starts.HasValue ? new DateTimeOffset(starts.Value, TimeZoneInfo.Local.GetUtcOffset(starts.Value)) : (DateTimeOffset?)null;
             var endsAt = ends.HasValue ? new DateTimeOffset(ends.Value, TimeZoneInfo.Local.GetUtcOffset(ends.Value)) : (DateTimeOffset?)null;
@@ -440,7 +476,7 @@ public sealed class AccessConfigurationService(
                         var (pSchema, pObj) = ObjectScope.Parse(s);
                         var newGrant = new PermissionGrant
                         {
-                            TenantId = targetDb.TenantId,
+                            TenantId = grantTenantId,
                             DatabaseId = databaseId,
                             RoleId = cleanRoleId,
                             UserId = cleanUserId,

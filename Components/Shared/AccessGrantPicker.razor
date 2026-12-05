@@ -1,4 +1,6 @@
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject AuthenticationStateProvider Auth
+@using Microsoft.AspNetCore.Components.Authorization
 @using Microsoft.EntityFrameworkCore
 
 <div class="field">
@@ -24,6 +26,10 @@
                     <label class="check grant-db-row">
                         <input type="checkbox" checked="@Selection.DatabaseIds.Contains(d.Id)" @onchange="e => Toggle(d.Id, (bool)e.Value!)" />
                         <span>@d.Name</span>
+                        @if (d.IsSystemDatabase)
+                        {
+                            <span class="badge brand" style="font-size:10px;padding:0 5px">Read-Only</span>
+                        }
                         <span class="badge @DatabaseEngineInfo.GetBadgeClass(d.Engine)" style="font-size:10px;padding:0 5px">@DatabaseEngineInfo.GetDisplayName(d.Engine)</span>
                     </label>
                 }
@@ -34,7 +40,11 @@
 <div class="field">
     <label>Access level</label>
     <select @bind="Selection.PresetKey">
-        @foreach (var p in Perm.AccessPresets) { <option value="@p.Key">@p.Label: @p.Description</option> }
+        @foreach (var p in Perm.AccessPresets)
+        {
+            var presetDisabled = OnlySystemSelected && p.Codes.Any(c => !Perm.IsAllowedOnSystemDatabase(c));
+            <option value="@p.Key" disabled="@presetDisabled">@p.Label: @p.Description@(presetDisabled ? " (Unavailable for Query Gate)" : "")</option>
+        }
         <option value="custom">Custom permissions</option>
     </select>
     @if (Selection.PresetKey == "custom")
@@ -42,11 +52,24 @@
         <div class="toolbar flex-wrap" style="gap:8px;margin-top:8px">
             @foreach (var code in Perm.Catalog)
             {
-                <label class="check" title="@Perm.Description(code)">
-                    <input type="checkbox" checked="@Selection.CustomCodes.Contains(code)" @onchange="e => ToggleCode(code, (bool)e.Value!)" />
+                var codeDisabled = OnlySystemSelected && !Perm.IsAllowedOnSystemDatabase(code);
+                <label class="check" style="@(codeDisabled ? "opacity:0.45;cursor:not-allowed;" : "")" title="@(codeDisabled ? "Not available on Query Gate's read-only database." : Perm.Description(code))">
+                    <input type="checkbox" disabled="@codeDisabled" checked="@(Selection.CustomCodes.Contains(code) && !codeDisabled)" @onchange="e => ToggleCode(code, (bool)e.Value!)" />
                     <span>@Perm.Label(code)</span>
                 </label>
             }
+        </div>
+    }
+    @if (HasSystemSelected && HasDisallowedCodes)
+    {
+        <div class="alert bad small" style="margin-top:8px">
+            Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be granted on it.
+        </div>
+    }
+    else if (HasSystemSelected)
+    {
+        <div class="alert info small" style="margin-top:8px">
+            Query Gate's internal database is read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions are permitted.
         </div>
     }
 </div>
@@ -61,17 +84,42 @@
     private List<ManagedDatabase> databases = [];
     private string filter = "";
 
+    private bool HasSystemSelected => databases.Any(d => d.IsSystemDatabase && Selection.DatabaseIds.Contains(d.Id));
+    private bool OnlySystemSelected => HasSystemSelected && Selection.DatabaseIds.All(id => databases.FirstOrDefault(d => d.Id == id)?.IsSystemDatabase == true);
+    private bool HasDisallowedCodes => Selection.Codes().Any(c => !Perm.IsAllowedOnSystemDatabase(c));
+
     private IEnumerable<ManagedDatabase> Visible => string.IsNullOrWhiteSpace(filter)
         ? databases
         : databases.Where(d => d.Name.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase) || d.Environment.Contains(filter.Trim(), StringComparison.OrdinalIgnoreCase));
 
     protected override async Task OnInitializedAsync()
     {
+        var user = (await Auth.GetAuthenticationStateAsync()).User;
+        var isSuperAdmin = user.IsInRole(Roles.SuperAdmin);
         await using var db = await DbFactory.CreateDbContextAsync();
-        databases = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).OrderBy(d => d.Environment).ThenBy(d => d.Name).ToListAsync();
+        var tenantDbs = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).ToListAsync();
+        if (isSuperAdmin)
+        {
+            var sysDbs = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().Where(d => d.IsActive && d.IsSystemDatabase).ToListAsync();
+            tenantDbs = tenantDbs.Concat(sysDbs).GroupBy(d => d.Id).Select(g => g.First()).ToList();
+        }
+        databases = tenantDbs.OrderBy(d => d.Environment).ThenBy(d => d.Name).ToList();
     }
 
-    private void Toggle(Guid id, bool on) { if (on) Selection.DatabaseIds.Add(id); else Selection.DatabaseIds.Remove(id); }
+    private void Toggle(Guid id, bool on)
+    {
+        if (on) Selection.DatabaseIds.Add(id);
+        else Selection.DatabaseIds.Remove(id);
+
+        if (OnlySystemSelected)
+        {
+            if (Selection.PresetKey != "custom" && Selection.Codes().Any(c => !Perm.IsAllowedOnSystemDatabase(c)))
+            {
+                Selection.PresetKey = "read";
+            }
+            Selection.CustomCodes.RemoveWhere(c => !Perm.IsAllowedOnSystemDatabase(c));
+        }
+    }
 
     private void ToggleEnv(IGrouping<string, ManagedDatabase> env, bool on)
     {

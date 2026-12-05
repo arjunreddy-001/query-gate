@@ -19,7 +19,8 @@ public sealed class DatabaseAdminService(
     AuditService audit,
     DatabaseProviderFactory providers,
     IDatabaseCache? databaseCache = null,
-    PermissionService? permissions = null)
+    PermissionService? permissions = null,
+    IConfiguration? configuration = null)
 {
     public async Task<(bool Ok, string Message)> TestAsync(string connectionString, DatabaseEngine engine = DatabaseEngine.SqlServer)
     {
@@ -30,16 +31,43 @@ public sealed class DatabaseAdminService(
     public async Task<(bool Ok, string Message)> TestRegisteredAsync(Guid id)
     {
         await using var db = await factory.CreateDbContextAsync();
-        var database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == id);
+        var database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == id && (db.CurrentTenantId == null || d.TenantId == db.CurrentTenantId || d.IsSystemDatabase));
         if (database is null) return (false, "Database not found.");
         return await TestAsync(crypto.Decrypt(database.EncryptedConnectionString), database.Engine);
     }
 
+    private bool IsInternalQueryGateConnection(string connectionString, DatabaseEngine engine)
+    {
+        if (engine != DatabaseEngine.PostgreSql) return false;
+        var internalConn = configuration?.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(internalConn)) return false;
+
+        try
+        {
+            var candidate = new Npgsql.NpgsqlConnectionStringBuilder(connectionString);
+            var target = new Npgsql.NpgsqlConnectionStringBuilder(internalConn);
+            static string NormHost(string? h) => string.Equals(h?.Trim(), "127.0.0.1", StringComparison.OrdinalIgnoreCase) ? "localhost" : (h ?? "").Trim();
+            return string.Equals(NormHost(candidate.Host), NormHost(target.Host), StringComparison.OrdinalIgnoreCase) &&
+                   candidate.Port == target.Port &&
+                   string.Equals((candidate.Database ?? "").Trim(), (target.Database ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task<OpResult> RegisterAsync(Actor actor, string name, string environment, string? description, string connectionString, int timeout, int maxRows, DatabaseEngine engine = DatabaseEngine.SqlServer, string? includedObjects = null, string? excludedObjects = null)
     {
+        if (string.Equals(environment?.Trim(), WellKnownDatabases.QueryGateEnvironment, StringComparison.OrdinalIgnoreCase))
+            return OpResult.Fail("The 'System' environment is reserved for Query Gate internal databases.");
+
         var provider = providers.GetProvider(engine);
         var (valid, error) = provider.ValidateConnectionString(connectionString);
         if (!valid) return OpResult.Fail(error ?? "The connection string is not valid.");
+        if (IsInternalQueryGateConnection(connectionString, engine))
+            return OpResult.Fail("Query Gate's internal database is already built in as a read-only system target and cannot be registered separately.");
 
         await using var db = await factory.CreateDbContextAsync();
         var strategy = db.Database.CreateExecutionStrategy();
@@ -98,11 +126,14 @@ public sealed class DatabaseAdminService(
         {
             db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var d = await db.ManagedDatabases.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.Id == id && (db.CurrentTenantId == null || x.TenantId == db.CurrentTenantId || x.IsSystemDatabase));
+            if (d is null) return OpResult.Fail("Not found.");
+            if (d.IsSystemDatabase) return OpResult.Fail("Query Gate's internal database is system-managed and cannot be modified or disabled.");
+
             var env = await db.DatabaseEnvironments.FirstOrDefaultAsync(e => e.Name == environment);
             if (env is null) return OpResult.Fail("Environment not found.");
             environment = env.Name;
-            var d = await db.ManagedDatabases.FindAsync(id);
-            if (d is null) return OpResult.Fail("Not found.");
 
             var trimmedName = name.Trim();
             if (string.IsNullOrWhiteSpace(trimmedName)) return OpResult.Fail("Name is required.");
@@ -129,6 +160,8 @@ public sealed class DatabaseAdminService(
                 var provider = providers.GetProvider(d.Engine);
                 var (valid, error) = provider.ValidateConnectionString(newConnectionString);
                 if (!valid) return OpResult.Fail(error ?? "The connection string is not valid.");
+                if (IsInternalQueryGateConnection(newConnectionString, d.Engine))
+                    return OpResult.Fail("Query Gate's internal database is already built in as a read-only system target and cannot be registered separately.");
                 d.EncryptedConnectionString = crypto.Encrypt(newConnectionString);
             }
             await db.SaveChangesAsync();
@@ -156,8 +189,10 @@ public sealed class DatabaseAdminService(
         {
             db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-            var database = await db.ManagedDatabases.FindAsync(databaseId);
+            var database = await db.ManagedDatabases.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.Id == databaseId && (db.CurrentTenantId == null || x.TenantId == db.CurrentTenantId || x.IsSystemDatabase));
             if (database is null) return OpResult.Fail("Database not found.");
+            if (database.IsSystemDatabase) return OpResult.Fail("Object rules on Query Gate's internal database cannot be modified.");
             var role = await db.Roles.FindAsync(roleId);
             if (role is null) return OpResult.Fail("Role not found.");
 
@@ -201,6 +236,9 @@ public sealed class DatabaseAdminService(
         {
             db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
+            var database = await db.ManagedDatabases.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.Id == databaseId && (db.CurrentTenantId == null || x.TenantId == db.CurrentTenantId || x.IsSystemDatabase));
+            if (database?.IsSystemDatabase == true) return OpResult.Fail("Object rules on Query Gate's internal database cannot be modified.");
             var rule = await db.DatabaseRoleScopeRules.FirstOrDefaultAsync(r => r.DatabaseId == databaseId && r.RoleId == roleId);
             if (rule is null) return OpResult.Success();
             db.DatabaseRoleScopeRules.Remove(rule);
@@ -220,8 +258,10 @@ public sealed class DatabaseAdminService(
         {
             db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-            var database = await db.ManagedDatabases.FindAsync(databaseId);
+            var database = await db.ManagedDatabases.IgnoreQueryFilters()
+                .FirstOrDefaultAsync(x => x.Id == databaseId && (db.CurrentTenantId == null || x.TenantId == db.CurrentTenantId || x.IsSystemDatabase));
             if (database is null) return OpResult.Fail("Database not found.");
+            if (database.IsSystemDatabase) return OpResult.Fail("Object rules on Query Gate's internal database cannot be modified.");
 
             var cleanInc = string.IsNullOrWhiteSpace(includedObjects) ? null : string.Join(", ", DbAccessManager.Security.ObjectScope.ParseList(includedObjects));
             var cleanExc = string.IsNullOrWhiteSpace(excludedObjects) ? null : string.Join(", ", DbAccessManager.Security.ObjectScope.ParseList(excludedObjects, defaultToAll: false));
@@ -311,7 +351,8 @@ public sealed class MetadataService(
             else
             {
                 await using var db = await factory.CreateDbContextAsync();
-                var database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == databaseId && d.IsActive)
+                var database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+                    .FirstOrDefaultAsync(d => d.Id == databaseId && d.IsActive && (db.CurrentTenantId == null || d.TenantId == db.CurrentTenantId || d.IsSystemDatabase))
                     ?? throw new InvalidOperationException("Database not found.");
                 engine = database.Engine;
                 connStr = crypto.Decrypt(database.EncryptedConnectionString);

@@ -461,6 +461,18 @@ public sealed class RequestService(
         if (hours is < 1 or > 24 * 90) return OpResult.Fail("Duration must be between 1 hour and 90 days.");
         var (schema, obj) = Security.ObjectScope.Parse(targetScope);
         await using var db = await factory.CreateDbContextAsync();
+        var targetDb = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == databaseId);
+        if (targetDb is not null)
+        {
+            if (!targetDb.IsSystemDatabase && db.CurrentTenantId is Guid tid && tid != Guid.Empty && targetDb.TenantId != tid)
+                return OpResult.Fail("Database not found.");
+            if (!targetDb.IsActive)
+                return OpResult.Fail("This database is disabled.");
+            if (targetDb.IsSystemDatabase && perms.Any(p => !Perm.IsAllowedOnSystemDatabase(p)))
+                return OpResult.Fail("Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be requested.");
+        }
+
         var req = new AccessRequest
         {
             RequesterId = actor.UserId, DatabaseId = databaseId, Permissions = string.Join(",", perms.Select(p => p.ToUpperInvariant()).Distinct()),
@@ -483,6 +495,22 @@ public sealed class RequestService(
         if (req is null || req.Status != RequestStatus.Pending) return OpResult.Fail("Request is not pending.");
         if (req.RequesterId == actor.UserId && !await settings.GetBoolAsync("AllowSelfApproval")) return OpResult.Fail("You cannot review your own request.");
         if (!approve && string.IsNullOrWhiteSpace(comment)) return OpResult.Fail("A comment is required when rejecting.");
+        if (approve)
+        {
+            var targetDb = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == req.DatabaseId);
+            var codes = req.Permissions.Split(',', StringSplitOptions.RemoveEmptyEntries);
+            if (targetDb?.IsSystemDatabase == true)
+            {
+                var isSuperAdmin = await (from ur in db.UserRoles
+                                          join r in db.Roles on ur.RoleId equals r.Id
+                                          where ur.UserId == actor.UserId && r.NormalizedName == "SUPERADMIN"
+                                          select ur.UserId).AnyAsync();
+                if (!isSuperAdmin)
+                    return OpResult.Fail("Only SuperAdmins can approve access requests for Query Gate's internal database.");
+                if (codes.Any(c => !Perm.IsAllowedOnSystemDatabase(c)))
+                    return OpResult.Fail("Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be granted.");
+            }
+        }
         req.Status = approve ? RequestStatus.Approved : RequestStatus.Rejected;
         req.ReviewerId = actor.UserId;
         req.ReviewedAt = DateTimeOffset.UtcNow;
@@ -495,6 +523,7 @@ public sealed class RequestService(
             {
                 db.PermissionGrants.Add(new PermissionGrant
                 {
+                    TenantId = req.TenantId,
                     UserId = req.RequesterId, DatabaseId = req.DatabaseId, PermissionCode = code,
                     Schema = req.Schema, ObjectName = req.ObjectName,
                     Effect = PermissionEffect.Allow,
@@ -537,6 +566,11 @@ public sealed class RequestService(
         var analysis = gate.Analyze(script);
         if (analysis.HasHardDenial) return OpResult.Fail("Script rejected by the SQL gate: " + string.Join(" ", analysis.ParseErrors.Concat(analysis.HardDenials)));
         await using var db = await factory.CreateDbContextAsync();
+        var targetDb = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+            .FirstOrDefaultAsync(d => d.Id == databaseId);
+        if (targetDb?.IsSystemDatabase == true)
+            return OpResult.Fail("Script requests are not permitted for Query Gate's internal read-only database.");
+
         var req = new ScriptRequest { RequesterId = actor.UserId, DatabaseId = databaseId, Title = title.Trim(), ScriptText = script, Justification = justification.Trim() };
         db.ScriptRequests.Add(req);
         db.RequestStatusHistory.Add(new RequestStatusHistory { RequestType = "Script", RequestId = req.Id, Status = RequestStatus.Pending, ChangedBy = actor.UserName });
@@ -551,6 +585,9 @@ public sealed class RequestService(
         await using var db = await factory.CreateDbContextAsync();
         var req = await db.ScriptRequests.FindAsync(id);
         if (req is null || req.Status != RequestStatus.Pending) return OpResult.Fail("Request is not pending.");
+        var targetDb = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == req.DatabaseId);
+        if (approve && targetDb?.IsSystemDatabase == true)
+            return OpResult.Fail("Script requests are not permitted for Query Gate's internal read-only database.");
         if (req.RequesterId == actor.UserId && !await settings.GetBoolAsync("AllowSelfApproval")) return OpResult.Fail("You cannot review your own request.");
         if (!approve && string.IsNullOrWhiteSpace(comment)) return OpResult.Fail("A comment is required when rejecting.");
         var modified = !string.IsNullOrWhiteSpace(modifiedScript) && modifiedScript.Trim() != req.ScriptText.Trim();
@@ -577,6 +614,9 @@ public sealed class RequestService(
         var req = await db.ScriptRequests.FirstOrDefaultAsync(r => r.Id == id);
         if (req is null || req.Status != RequestStatus.Approved)
             return new ExecutionResult { Outcome = "Denied", Error = "Script is not approved." };
+        var targetDb = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == req.DatabaseId);
+        if (targetDb?.IsSystemDatabase == true)
+            return new ExecutionResult { Outcome = "Denied", Error = "Script execution is not permitted on Query Gate's internal read-only database." };
         // Claim the request first so it can never be executed twice.
         var claimed = await db.ScriptRequests.Where(r => r.Id == id && r.Status == RequestStatus.Approved)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, RequestStatus.Executed));

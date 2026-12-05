@@ -131,6 +131,7 @@ public class ApplicationDbContext(
             entity.Property(database => database.EncryptedConnectionString).IsRequired();
             entity.Property(database => database.IncludedObjects).HasMaxLength(4000);
             entity.Property(database => database.ExcludedObjects).HasMaxLength(4000);
+            entity.Property(database => database.IsSystemDatabase).HasDefaultValue(false);
             entity.HasQueryFilter(e => e.TenantId == FilterTenantId);
         });
 

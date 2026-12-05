@@ -311,6 +311,8 @@ static async Task SeedAsync(IServiceProvider services, IConfiguration configurat
 
     TenantContextAccessor.SetFallbackDefaultTenant(defaultTenant.Id, defaultTenant.Slug, defaultTenant.Name);
 
+    await EnsureSystemDatabaseAsync(dbContext, scope.ServiceProvider, configuration);
+
     var email = configuration["BootstrapAdmin:Email"];
     var password = configuration["BootstrapAdmin:Password"];
     if (string.IsNullOrWhiteSpace(email) && string.IsNullOrWhiteSpace(password)) return;
@@ -355,4 +357,55 @@ static async Task SeedAsync(IServiceProvider services, IConfiguration configurat
 
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("QueryGate.Bootstrap");
     logger.LogInformation("Bootstrap administrator account ready: {Email}", email);
+}
+
+static async Task EnsureSystemDatabaseAsync(ApplicationDbContext dbContext, IServiceProvider services, IConfiguration configuration)
+{
+    var defaultConnection = configuration.GetConnectionString("DefaultConnection");
+    if (string.IsNullOrWhiteSpace(defaultConnection)) return;
+
+    var crypto = services.GetRequiredService<CryptoService>();
+    var systemDb = await dbContext.ManagedDatabases
+        .IgnoreQueryFilters()
+        .FirstOrDefaultAsync(d => d.Id == WellKnownDatabases.QueryGate);
+
+    if (systemDb is null)
+    {
+        dbContext.ManagedDatabases.Add(new ManagedDatabase
+        {
+            Id = WellKnownDatabases.QueryGate,
+            TenantId = WellKnownTenants.Platform,
+            Name = WellKnownDatabases.QueryGateName,
+            Environment = WellKnownDatabases.QueryGateEnvironment,
+            Engine = DatabaseEngine.PostgreSql,
+            Description = WellKnownDatabases.QueryGateDescription,
+            EncryptedConnectionString = crypto.Encrypt(defaultConnection),
+            DefaultTimeoutSeconds = 30,
+            MaxRows = 1000,
+            IsActive = true,
+            IsSystemDatabase = true
+        });
+    }
+    else
+    {
+        systemDb.TenantId = WellKnownTenants.Platform;
+        systemDb.Name = WellKnownDatabases.QueryGateName;
+        systemDb.Environment = WellKnownDatabases.QueryGateEnvironment;
+        systemDb.Engine = DatabaseEngine.PostgreSql;
+        systemDb.Description = WellKnownDatabases.QueryGateDescription;
+        systemDb.IsActive = true;
+        systemDb.IsSystemDatabase = true;
+        systemDb.IncludedObjects = null;
+        systemDb.ExcludedObjects = null;
+
+        string? currentPlain = null;
+        try { currentPlain = crypto.Decrypt(systemDb.EncryptedConnectionString); } catch { }
+        if (!string.Equals(currentPlain, defaultConnection, StringComparison.Ordinal))
+        {
+            systemDb.EncryptedConnectionString = crypto.Encrypt(defaultConnection);
+        }
+    }
+
+    await dbContext.SaveChangesAsync();
+    services.GetService<IDatabaseCache>()?.Invalidate(WellKnownDatabases.QueryGate);
 }

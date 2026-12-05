@@ -58,7 +58,18 @@
                         <td class="wrap">@r.Justification @if (!string.IsNullOrEmpty(r.Ticket)) { <div class="faint small">Ticket: @r.Ticket</div> }</td>
                         <td><span class="badge @OutcomeClass(r.Status)">@r.Status</span></td>
                         <td class="right nowrap">
-                            @if (r.Status == RequestStatus.Pending) { <button class="btn btn-sm btn-primary" @onclick="() => OpenAccess(r)">Review</button> }
+                            @if (r.Status == RequestStatus.Pending)
+                            {
+                                var isSysDb = dbs.TryGetValue(r.DatabaseId, out var reqDb) && reqDb.IsSystemDatabase;
+                                if (isSysDb && !IsSuperAdmin)
+                                {
+                                    <span class="badge warn" title="Only SuperAdmins can approve access requests for Query Gate's internal database.">SuperAdmin required</span>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-sm btn-primary" @onclick="() => OpenAccess(r)">Review</button>
+                                }
+                            }
                         </td>
                     </tr>
                 }
@@ -217,7 +228,9 @@ else
         access = await db.AccessRequests.AsNoTracking().OrderBy(r => r.Status == RequestStatus.Pending ? 0 : 1).ThenByDescending(r => r.CreatedAt).Take(100).ToListAsync();
         scripts = await db.ScriptRequests.AsNoTracking().OrderBy(r => r.Status == RequestStatus.Pending ? 0 : 1).ThenByDescending(r => r.CreatedAt).Take(100).ToListAsync();
         users = await db.Users.AsNoTracking().ToDictionaryAsync(u => u.Id, u => u.Email ?? u.UserName ?? u.Id);
-        dbs = await db.ManagedDatabases.AsNoTracking().ToDictionaryAsync(d => d.Id);
+        dbs = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+            .Where(d => TenantCtx.TenantId == null || d.TenantId == TenantCtx.TenantId || d.IsSystemDatabase)
+            .ToDictionaryAsync(d => d.Id);
     }
 
     private string Name(string id) => users.GetValueOrDefault(id, "unknown");

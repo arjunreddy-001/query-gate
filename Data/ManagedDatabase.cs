@@ -12,6 +12,7 @@ public sealed class ManagedDatabase
     public int DefaultTimeoutSeconds { get; set; } = 30;
     public int MaxRows { get; set; } = 1000;
     public bool IsActive { get; set; } = true;
+    public bool IsSystemDatabase { get; set; }
     public string? IncludedObjects { get; set; }
     public string? ExcludedObjects { get; set; }
 }

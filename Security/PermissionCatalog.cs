@@ -27,6 +27,16 @@ public static class Perm
         SpHelpText, SpHelp, ViewDefinition, DynamicSql, LinkedServer, XpCmdShell, Export, Unmask
     ];
 
+    public static readonly string[] SystemDatabaseAllowedCatalog =
+    [
+        Select, ViewDefinition, Export
+    ];
+
+    public static readonly HashSet<string> SystemDatabaseAllowed = new(SystemDatabaseAllowedCatalog, StringComparer.OrdinalIgnoreCase);
+
+    public static bool IsAllowedOnSystemDatabase(string code) =>
+        !string.IsNullOrWhiteSpace(code) && SystemDatabaseAllowed.Contains(Normalize(code));
+
     public sealed record AccessPreset(string Key, string Label, string Description, string[] Codes);
 
     public static readonly AccessPreset[] AccessPresets =

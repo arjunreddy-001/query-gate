@@ -127,7 +127,7 @@ public sealed class DatabaseToolsService(
         CachedDatabaseDescriptor? dbDesc = databaseCache != null ? await databaseCache.GetAsync(databaseId) : null;
         if (dbDesc is not null)
         {
-            var tenantMatch = db.CurrentTenantId is null || dbDesc.TenantId == db.CurrentTenantId;
+            var tenantMatch = db.CurrentTenantId is null || dbDesc.TenantId == db.CurrentTenantId || dbDesc.IsSystemDatabase;
             if (!tenantMatch || !dbDesc.IsActive)
             {
                 throw new InvalidOperationException("Database not found or disabled.");
@@ -140,6 +140,7 @@ public sealed class DatabaseToolsService(
                 Environment = dbDesc.Environment,
                 Engine = dbDesc.Engine,
                 IsActive = dbDesc.IsActive,
+                IsSystemDatabase = dbDesc.IsSystemDatabase,
                 IncludedObjects = dbDesc.IncludedObjects,
                 ExcludedObjects = dbDesc.ExcludedObjects,
                 EncryptedConnectionString = ""
@@ -148,7 +149,8 @@ public sealed class DatabaseToolsService(
         }
         else
         {
-            database = await db.ManagedDatabases.AsNoTracking().FirstOrDefaultAsync(d => d.Id == databaseId && d.IsActive, ct)
+            database = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+                .FirstOrDefaultAsync(d => d.Id == databaseId && d.IsActive && (db.CurrentTenantId == null || d.TenantId == db.CurrentTenantId || d.IsSystemDatabase), ct)
                 ?? throw new InvalidOperationException("Database not found or disabled.");
             connStr = crypto.Decrypt(database.EncryptedConnectionString);
         }

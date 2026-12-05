@@ -247,17 +247,25 @@
             </div>
             <div class="modal-body stack" style="gap:14px">
                 <div class="field"><label>Database</label>
-                    <select @bind="reqDb">
+                    <select @bind="reqDb" @bind:after="OnReqDbChanged">
                         @foreach (var d in allDatabases) { <option value="@d.Id">@d.Name (@d.Environment) · @DatabaseEngineInfo.GetDisplayName(d.Engine)</option> }
                     </select>
                 </div>
+                @if (IsReqSystemDb)
+                {
+                    <div class="alert info small" style="display:flex;align-items:flex-start;gap:8px">
+                        <Icon Name="lock" Style="width:15px;height:15px;flex-shrink:0;margin-top:2px" />
+                        <div>Query Gate's internal database is strictly read-only. Only <code>SELECT</code>, <code>VIEW DEFINITION</code>, and <code>EXPORT</code> permissions can be requested, and a SuperAdmin must approve the request.</div>
+                    </div>
+                }
                 <div class="field"><label>Permissions</label>
                     <div class="check-grid check-grid-2">
                         @foreach (var code in Perm.Catalog)
                         {
                             var isHigh = Perm.IsHighRisk(code);
-                            <label class="check" title="@Perm.Description(code)">
-                                <input type="checkbox" checked="@reqPerms.Contains(code)" @onchange="e => Toggle(code, (bool)e.Value!)" />
+                            var permDisabled = IsReqSystemDb && !Perm.IsAllowedOnSystemDatabase(code);
+                            <label class="check" style="@(permDisabled ? "opacity:0.45;cursor:not-allowed;" : "")" title="@(permDisabled ? "Not available on Query Gate's read-only database." : Perm.Description(code))">
+                                <input type="checkbox" disabled="@permDisabled" checked="@(reqPerms.Contains(code) && !permDisabled)" @onchange="e => Toggle(code, (bool)e.Value!)" />
                                 <span>@Perm.Label(code)</span>
                                 @if (isHigh)
                                 {
@@ -393,7 +401,9 @@
     protected override async Task OnLoadAsync()
     {
         await using var db = await DbFactory.CreateDbContextAsync();
-        allDatabases = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).OrderBy(d => d.Name).ToListAsync();
+        var tenantDbs = await db.ManagedDatabases.AsNoTracking().Where(d => d.IsActive).ToListAsync();
+        var sysDbs = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().Where(d => d.IsActive && d.IsSystemDatabase).ToListAsync();
+        allDatabases = tenantDbs.Concat(sysDbs).GroupBy(d => d.Id).Select(g => g.First()).OrderBy(d => d.Name).ToList();
         accessibleDatabases = await Permissions.GetAccessibleDatabasesAsync(UserId);
         if (allDatabases.Count > 0) reqDb = allDatabases[0].Id;
         selectedDb = accessibleDatabases.Count > 0 ? accessibleDatabases[0].Id : Guid.Empty;
@@ -416,7 +426,26 @@
     private static bool IsScoped(IReadOnlyList<string>? scopes) =>
         scopes != null && scopes.Count > 0 && !(scopes.Count == 1 && scopes[0] == "*");
 
-    private void Toggle(string code, bool on) { if (on) reqPerms.Add(code); else reqPerms.Remove(code); }
+    private bool IsReqSystemDb => allDatabases.FirstOrDefault(d => d.Id == reqDb)?.IsSystemDatabase == true;
+
+    private void OnReqDbChanged()
+    {
+        if (IsReqSystemDb)
+        {
+            reqPerms.RemoveWhere(c => !Perm.IsAllowedOnSystemDatabase(c));
+        }
+    }
+
+    private void Toggle(string code, bool on)
+    {
+        if (IsReqSystemDb && !Perm.IsAllowedOnSystemDatabase(code))
+        {
+            Say("Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be requested.", true);
+            return;
+        }
+        if (on) reqPerms.Add(code);
+        else reqPerms.Remove(code);
+    }
 
     private async Task Submit()
     {

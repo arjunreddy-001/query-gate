@@ -87,6 +87,10 @@ else
                             <tr>
                                 <td>
                                     <b>@d.Name</b>
+                                    @if (d.IsSystemDatabase)
+                                    {
+                                        <span class="badge brand" style="font-size:10px;padding:1px 5px;margin-left:6px" title="System-managed read-only database">System · Read-Only</span>
+                                    }
                                     @if (!string.IsNullOrWhiteSpace(d.Description))
                                     {
                                         <div class="faint small">@d.Description</div>
@@ -186,7 +190,7 @@ else
                                                 <Icon Name="hard-drive" /> Storage
                                             </button>
                                         }
-                                        @if (canManage)
+                                        @if (canManage && !d.IsSystemDatabase)
                                         {
                                             <button class="btn btn-sm btn-ghost" @onclick="() => OpenObjectRules(d)" title="Configure database and role level object rules">
                                                 <Icon Name="shield" /> Rules
@@ -195,11 +199,15 @@ else
                                         <button class="btn btn-sm btn-ghost" disabled="@isChecking" @onclick="() => ProbeOneAsync(d.Id)" title="Probe connection and measure latency">
                                             <Icon Name="refresh" /> @(isChecking ? "Checking..." : "Check")
                                         </button>
-                                        @if (canManage)
+                                        @if (canManage && !d.IsSystemDatabase)
                                         {
                                             <button class="btn btn-sm btn-ghost" @onclick="() => Edit(d)" title="Edit database target">
                                                 <Icon Name="edit" /> Edit
                                             </button>
+                                        }
+                                        else if (canManage && d.IsSystemDatabase)
+                                        {
+                                            <span class="badge" style="font-size:11px;opacity:0.8" title="Query Gate's internal database is system-managed and cannot be modified."><Icon Name="lock" /> Read-Only</span>
                                         }
                                     </div>
                                 </td>
@@ -722,7 +730,7 @@ else
             </div>
             <div class="modal-foot" style="display:flex;justify-content:space-between">
                 <div>
-                    @if (canManage)
+                    @if (canManage && !diagnosticDb.IsSystemDatabase)
                     {
                         <button type="button" class="btn btn-ghost" @onclick="() => { var dbToEdit = diagnosticDb; CloseDiagnostics(); Edit(dbToEdit); }">
                             <Icon Name="edit" /> Edit target
@@ -842,7 +850,15 @@ else
         roles = await db.Roles.AsNoTracking().OrderBy(r => r.Name).ToListAsync();
         var query = db.ManagedDatabases.AsNoTracking().AsQueryable();
         if (!showDisabled) query = query.Where(d => d.IsActive);
-        list = await query.OrderBy(d => d.Environment).ThenBy(d => d.Name).ToListAsync();
+        var tenantList = await query.ToListAsync();
+        if (IsSuperAdmin)
+        {
+            var sysQuery = db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().Where(d => d.IsSystemDatabase);
+            if (!showDisabled) sysQuery = sysQuery.Where(d => d.IsActive);
+            var sysList = await sysQuery.ToListAsync();
+            tenantList = tenantList.Concat(sysList).GroupBy(d => d.Id).Select(g => g.First()).ToList();
+        }
+        list = tenantList.OrderBy(d => d.IsSystemDatabase ? 0 : 1).ThenBy(d => d.Environment).ThenBy(d => d.Name).ToList();
         lastRefreshed = DateTimeOffset.UtcNow;
     }
 
@@ -866,7 +882,7 @@ else
 
     private void Edit(ManagedDatabase d)
     {
-        if (!canManage) return;
+        if (!canManage || d.IsSystemDatabase) return;
         editId = d.Id;
         name = d.Name;
         engine = d.Engine;
@@ -1043,7 +1059,7 @@ else
 
     private async Task OpenObjectRules(ManagedDatabase d)
     {
-        if (!canManage) return;
+        if (!canManage || d.IsSystemDatabase) return;
         managingRulesDb = d;
         rulesTab = "database";
         dbIncludedObjects = string.IsNullOrWhiteSpace(d.IncludedObjects) ? "*" : d.IncludedObjects;
