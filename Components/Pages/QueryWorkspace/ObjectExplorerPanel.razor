@@ -19,6 +19,7 @@
                     <label class="check small" title="Use typo-tolerant fuzzy search"><input type="checkbox" @bind="fuzzySearch" />Fuzzy</label>
                     <button class="icon-btn sm @(groupBySchema ? "active" : "")" title="Group objects by database schema (e.g. dbo, sales)" aria-label="Group objects by schema" @onclick="() => groupBySchema = !groupBySchema" style="flex:none"><Icon Name="folder" /></button>
                     <button class="icon-btn sm" title="Refresh" @onclick="OnRefreshMetadata" style="flex:none"><Icon Name="refresh" /></button>
+                    <button class="icon-btn sm" title="Indexes &amp; Missing Index Advisor" @onclick="() => OnOpenIndexes.InvokeAsync(null)" style="flex:none"><Icon Name="layers" /></button>
                     <button class="icon-btn sm" title="Entity-Relationship (ER) Diagram" @onclick="() => OnOpenErDiagram.InvokeAsync(null)" style="flex:none"><Icon Name="grid" /></button>
                 </div>
                 <div class="row-inline obj-filters">
@@ -83,11 +84,14 @@
                         else
                         {
                             var colName = row.Label;
+                            var parentObj = row.Object;
                             <div @key="row.Key"
                                  class="tree-col"
                                  style="@(row.Indented ? "padding-left:34px;cursor:pointer" : "cursor:pointer")"
                                  @onclick="() => OnCopyColumn.InvokeAsync(colName)"
-                                 title="Click to copy column name">
+                                 @oncontextmenu="e => parentObj is not null ? OnOpenColumnContextMenu.InvokeAsync((e, parentObj, colName)) : Task.CompletedTask"
+                                 @oncontextmenu:preventDefault
+                                 title="Click to copy column name · Right-click for guarded column script">
                                 <span style="opacity:0.6;font-size:10px">●</span> @colName
                             </div>
                         }
@@ -191,8 +195,10 @@
     [Parameter] public string UserId { get; set; } = "";
     [Parameter] public EventCallback OnRefreshMetadata { get; set; }
     [Parameter] public EventCallback<string?> OnOpenErDiagram { get; set; }
+    [Parameter] public EventCallback<(string? Schema, string? Table)?> OnOpenIndexes { get; set; }
     [Parameter] public EventCallback<DbObjectInfo> OnInsertSelect { get; set; }
     [Parameter] public EventCallback<(MouseEventArgs Args, DbObjectInfo Obj)> OnOpenObjectContextMenu { get; set; }
+    [Parameter] public EventCallback<(MouseEventArgs Args, DbObjectInfo Obj, string ColumnName)> OnOpenColumnContextMenu { get; set; }
     [Parameter] public EventCallback<string> OnCopyColumn { get; set; }
     [Parameter] public EventCallback<(string Sql, string? Name)> OnLoadSql { get; set; }
     [Parameter] public EventCallback<SavedQuery> OnPromptDeleteSaved { get; set; }
@@ -320,7 +326,7 @@
         for (var i = 0; i < o.Columns.Count; i++)
         {
             var col = o.Columns[i];
-            rows.Add(new ExplorerRow(ExplorerRowKind.ColumnItem, $"{key}:col:{i}:{col}", col, null, false, indented, 0));
+            rows.Add(new ExplorerRow(ExplorerRowKind.ColumnItem, $"{key}:col:{i}:{col}", col, o, false, indented, 0));
         }
     }
 

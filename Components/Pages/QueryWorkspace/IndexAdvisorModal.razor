@@ -1,0 +1,361 @@
+@using DbAccessManager.Data
+@using DbAccessManager.Security
+@using DbAccessManager.Services
+@using DbAccessManager.Services.Providers
+@inject DatabaseToolsService Tools
+
+@if (IsOpen)
+{
+    <div class="modal-back" @onclick="OnClose">
+        <div class="modal" style="max-width:960px;width:94vw" @onclick:stopPropagation>
+            <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div class="row-inline" style="gap:8px">
+                    <Icon Name="layers" />
+                    <h2 style="margin:0;font-size:1.1rem">
+                        Indexes &amp; Performance Advisor
+                        @if (!string.IsNullOrWhiteSpace(FilterTable))
+                        {
+                            <span class="faint" style="font-weight:500"> · @ObjectScope.Format(FilterSchema, FilterTable)</span>
+                        }
+                    </h2>
+                    <span class="badge @DatabaseEngineInfo.GetBadgeClass(Engine)">@DatabaseEngineInfo.GetDisplayName(Engine)</span>
+                </div>
+                <button type="button" class="icon-btn sm" @onclick="OnClose" aria-label="Close"><Icon Name="x" /></button>
+            </div>
+
+            <div class="modal-body stack" style="gap:12px;max-height:74vh;overflow-y:auto">
+                <div class="row-inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+                    <div class="row-inline" style="gap:6px">
+                        <button type="button" class="btn btn-sm @(activeTab == "existing" ? "btn-primary" : "")" @onclick='() => activeTab = "existing"'>
+                            <Icon Name="layers" /> Existing Indexes (@indexes.Count)
+                        </button>
+                        <button type="button" class="btn btn-sm @(activeTab == "missing" ? "btn-primary" : "")" @onclick="SwitchToMissingTab">
+                            <Icon Name="zap" /> Missing Index Advisor (@missing.Count)
+                        </button>
+                    </div>
+                    <div class="row-inline" style="gap:6px">
+                        <input type="search" placeholder="Filter by table, index, or column..." @bind="search" @bind:event="oninput" style="width:230px;height:28px;font-size:12px" />
+                        <button type="button" class="btn btn-sm" @onclick="LoadAllAsync" disabled="@loading">
+                            <Icon Name="refresh" /> @(loading ? "Scanning..." : "Refresh")
+                        </button>
+                    </div>
+                </div>
+
+                @if (!string.IsNullOrEmpty(error))
+                {
+                    <div class="alert bad small">@error</div>
+                }
+
+                @if (loading)
+                {
+                    <div class="stack" style="gap:8px;padding:12px">
+                        <div class="skeleton"></div>
+                        <div class="skeleton"></div>
+                        <div class="skeleton"></div>
+                    </div>
+                }
+                else if (activeTab == "existing")
+                {
+                    var filtered = FilteredIndexes.ToList();
+                    if (filtered.Count == 0)
+                    {
+                        <div class="empty" style="padding:24px">
+                            <Icon Name="layers" />
+                            <div>No indexes found@(string.IsNullOrWhiteSpace(search) ? "." : $" matching \"{search}\".")</div>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="table-wrap" style="max-height:420px;overflow:auto">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Table</th>
+                                        <th>Index Name</th>
+                                        <th>Type</th>
+                                        <th>Key Columns</th>
+                                        <th>Included</th>
+                                        <th class="num">Size</th>
+                                        <th class="num">Reads / Writes</th>
+                                        <th class="right">Guarded Script</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var ix in filtered)
+                                    {
+                                        var fullTbl = ObjectScope.Format(ix.Schema, ix.TableName);
+                                        var reads = (ix.UserSeeks ?? 0) + (ix.UserScans ?? 0);
+                                        <tr>
+                                            <td><code>@fullTbl</code></td>
+                                            <td>
+                                                <b>@ix.IndexName</b>
+                                                @if (ix.IsPrimaryKey) { <span class="badge brand" style="font-size:9px;margin-left:4px">PK</span> }
+                                                else if (ix.IsUnique) { <span class="badge ok" style="font-size:9px;margin-left:4px">UNIQUE</span> }
+                                                @if (ix.IsDisabled) { <span class="badge bad" style="font-size:9px;margin-left:4px">DISABLED</span> }
+                                            </td>
+                                            <td class="small faint">@ix.IndexType</td>
+                                            <td class="mono small">@ix.KeyColumns</td>
+                                            <td class="mono small faint">@(string.IsNullOrWhiteSpace(ix.IncludedColumns) ? "-" : ix.IncludedColumns)</td>
+                                            <td class="num small">@(ix.SizeBytes > 0 ? FormatBytes(ix.SizeBytes) : "-")</td>
+                                            <td class="num small">
+                                                @if (ix.UserSeeks.HasValue || ix.UserScans.HasValue)
+                                                {
+                                                    <span title="Seeks + Scans vs Updates">@reads.ToString("N0")@(ix.UserUpdates.HasValue ? $" / {ix.UserUpdates.Value:N0}" : "")</span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="muted">-</span>
+                                                }
+                                            </td>
+                                            <td class="right" style="white-space:nowrap">
+                                                <div class="row-inline" style="justify-content:flex-end;gap:4px">
+                                                    <button type="button" class="btn btn-sm" title="Fetch guarded Create or Replace index script" @onclick="() => PreviewIndexScript(ix, ScriptMode.CreateOrUpdate)">
+                                                        <Icon Name="code" /> Upsert
+                                                    </button>
+                                                    @if (!ix.IsPrimaryKey)
+                                                    {
+                                                        <button type="button" class="btn btn-sm" title="Fetch guarded DROP IF EXISTS script" @onclick="() => PreviewIndexScript(ix, ScriptMode.DropIfExists)">
+                                                            <Icon Name="trash" /> Drop
+                                                        </button>
+                                                    }
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                }
+                else
+                {
+                    var filteredMissing = FilteredMissing.ToList();
+                    if (filteredMissing.Count == 0)
+                    {
+                        <div class="empty" style="padding:24px">
+                            <Icon Name="check" />
+                            <div>No missing index recommendations detected for this scope.</div>
+                            <p class="faint small" style="margin-top:4px">You can also run Explain on a slow query to inspect plan-level index suggestions.</p>
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="stack" style="gap:10px">
+                            @foreach (var rec in filteredMissing)
+                            {
+                                var fullTbl = ObjectScope.Format(rec.Schema, rec.TableName);
+                                <div class="card" style="padding:12px;background:var(--bg-sunken);border:1px solid var(--line)">
+                                    <div class="row-inline" style="justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap">
+                                        <div class="row-inline" style="gap:6px">
+                                            <b>@fullTbl</b>
+                                            <span class="badge warn" style="font-size:10px">@rec.Source</span>
+                                            @if (rec.EstimatedImpactScore > 0)
+                                            {
+                                                <span class="badge ok" style="font-size:10px">~@rec.EstimatedImpactScore.ToString("F0")% impact</span>
+                                            }
+                                        </div>
+                                        <div class="row-inline" style="gap:6px">
+                                            <button type="button" class="btn btn-sm" @onclick="() => OnCopyText.InvokeAsync(rec.GuardedCreateScript)">
+                                                <Icon Name="copy" /> Copy
+                                            </button>
+                                            <button type="button" class="btn btn-sm" @onclick="() => LoadAndClose(rec.GuardedCreateScript)">
+                                                <Icon Name="code" /> Open in Editor
+                                            </button>
+                                            <button type="button" class="btn btn-sm btn-primary" @onclick="() => ExecuteAndClose(rec.GuardedCreateScript)">
+                                                <Icon Name="play" /> Add Index
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="small faint" style="margin-bottom:8px">@rec.Reason</div>
+                                    <pre class="mono small" style="margin:0;padding:8px;background:var(--bg-elev);border:1px solid var(--line);border-radius:4px;overflow-x:auto"><code>@rec.GuardedCreateScript</code></pre>
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+
+                @if (!string.IsNullOrEmpty(previewScript))
+                {
+                    <div class="card" style="padding:12px;border:1px solid var(--brand);background:var(--bg-sunken)">
+                        <div class="row-inline" style="justify-content:space-between;margin-bottom:6px;gap:8px;flex-wrap:wrap">
+                            <b>@previewTitle</b>
+                            <div class="row-inline" style="gap:6px">
+                                <button type="button" class="btn btn-sm" @onclick="() => OnCopyText.InvokeAsync(previewScript)">
+                                    <Icon Name="copy" /> Copy
+                                </button>
+                                <button type="button" class="btn btn-sm btn-primary" @onclick="() => LoadAndClose(previewScript)">
+                                    <Icon Name="code" /> Open in Editor
+                                </button>
+                                <button type="button" class="icon-btn sm" @onclick="() => previewScript = null"><Icon Name="x" /></button>
+                            </div>
+                        </div>
+                        <pre class="mono small" style="margin:0;padding:8px;background:var(--bg-elev);border-radius:4px;overflow-x:auto;max-height:200px"><code>@previewScript</code></pre>
+                    </div>
+                }
+            </div>
+
+            <div class="modal-foot" style="display:flex;justify-content:space-between;align-items:center">
+                <span class="faint small">Database: <b>@DatabaseName</b> · Guarded scripts avoid duplicate index errors.</span>
+                <button type="button" class="btn btn-sm" @onclick="OnClose">Close</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public Guid DatabaseId { get; set; }
+    [Parameter] public string DatabaseName { get; set; } = "";
+    [Parameter] public DatabaseEngine Engine { get; set; }
+    [Parameter] public string? FilterSchema { get; set; }
+    [Parameter] public string? FilterTable { get; set; }
+    [Parameter] public Actor Actor { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<string> OnLoadToEditor { get; set; }
+    [Parameter] public EventCallback<string> OnExecuteScript { get; set; }
+    [Parameter] public EventCallback<string> OnCopyText { get; set; }
+
+    private string activeTab = "existing";
+    private string search = "";
+    private bool loading;
+    private string? error;
+    private List<TableIndexInfo> indexes = [];
+    private List<MissingIndexRecommendation> missing = [];
+    private bool missingLoaded;
+    private string? previewScript;
+    private string previewTitle = "";
+    private Guid _lastDbId;
+    private string? _lastTable;
+    private bool _wasOpen;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (IsOpen && (!_wasOpen || _lastDbId != DatabaseId || !string.Equals(_lastTable, FilterTable, StringComparison.OrdinalIgnoreCase)))
+        {
+            _wasOpen = true;
+            _lastDbId = DatabaseId;
+            _lastTable = FilterTable;
+            activeTab = "existing";
+            search = "";
+            previewScript = null;
+            missingLoaded = false;
+            await LoadAllAsync();
+        }
+        else if (!IsOpen)
+        {
+            _wasOpen = false;
+        }
+    }
+
+    private IEnumerable<TableIndexInfo> FilteredIndexes => string.IsNullOrWhiteSpace(search)
+        ? indexes
+        : indexes.Where(ix =>
+            ix.TableName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            ix.Schema.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            ix.IndexName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            ix.KeyColumns.Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<MissingIndexRecommendation> FilteredMissing => string.IsNullOrWhiteSpace(search)
+        ? missing
+        : missing.Where(m =>
+            m.TableName.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            m.Schema.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            m.EqualityColumns.Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    private async Task SwitchToMissingTab()
+    {
+        activeTab = "missing";
+        if (!missingLoaded)
+        {
+            await LoadMissingAsync();
+        }
+    }
+
+    private async Task LoadAllAsync()
+    {
+        loading = true;
+        error = null;
+        try
+        {
+            var (_, idxList) = await Tools.GetIndexesAsync(Actor, DatabaseId, FilterSchema, FilterTable);
+            indexes = idxList;
+            if (activeTab == "missing" || !missingLoaded)
+            {
+                var (_, recList) = await Tools.FindMissingIndexesAsync(Actor, DatabaseId, FilterSchema, FilterTable);
+                missing = recList;
+                missingLoaded = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task LoadMissingAsync()
+    {
+        loading = true;
+        error = null;
+        try
+        {
+            var (_, recList) = await Tools.FindMissingIndexesAsync(Actor, DatabaseId, FilterSchema, FilterTable);
+            missing = recList;
+            missingLoaded = true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private void PreviewIndexScript(TableIndexInfo ix, ScriptMode mode)
+    {
+        var keyCols = ix.KeyColumns.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(c => c.EndsWith(" DESC", StringComparison.OrdinalIgnoreCase) ? c[..^5].Trim() : c)
+            .ToList();
+        var incCols = string.IsNullOrWhiteSpace(ix.IncludedColumns)
+            ? null
+            : ix.IncludedColumns.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+
+        previewScript = DbScriptBuilder.BuildGuardedIndexScript(
+            Engine,
+            ix.Schema,
+            ix.TableName,
+            ix.IndexName,
+            ix.IndexType,
+            ix.IsUnique,
+            keyCols,
+            incCols,
+            ix.FilterDefinition,
+            mode);
+        previewTitle = $"{ix.IndexName} ({mode})";
+    }
+
+    private async Task LoadAndClose(string sql)
+    {
+        await OnClose.InvokeAsync();
+        await OnLoadToEditor.InvokeAsync(sql);
+    }
+
+    private async Task ExecuteAndClose(string sql)
+    {
+        await OnClose.InvokeAsync();
+        await OnExecuteScript.InvokeAsync(sql);
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
+        if (bytes >= 1024L * 1024) return $"{bytes / (1024.0 * 1024.0):F2} MB";
+        if (bytes >= 1024L) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes} B";
+    }
+}

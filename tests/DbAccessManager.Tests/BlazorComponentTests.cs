@@ -4,6 +4,7 @@ using DbAccessManager.Components.Account.Pages;
 using DbAccessManager.Components.Account.Shared;
 using DbAccessManager.Components.Pages;
 using DbAccessManager.Components.Pages.Admin;
+using DbAccessManager.Components.Pages.QueryWorkspace;
 using DbAccessManager.Components.Shared;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
@@ -55,6 +56,9 @@ public class BlazorComponentTests : BunitContext
     [Theory]
     [InlineData("panel-bottom")]
     [InlineData("panel-right")]
+    [InlineData("layers")]
+    [InlineData("zap")]
+    [InlineData("hard-drive")]
     public void Icon_WorkspacePanelIcons_RenderSvgGeometry(string iconName)
     {
         var cut = Render<Icon>(parameters => parameters
@@ -324,5 +328,61 @@ public class BlazorComponentTests : BunitContext
             Assert.Equal("smtp.example.com", saved.Host);
             Assert.Equal("Query Gate Alerts", saved.FromName);
         });
+    }
+
+    [Fact]
+    public async Task ResultsGridPanel_ShortCellCopiesDirectly_JsonAndLongCellOpensInspector()
+    {
+        var result = new ExecutionResult
+        {
+            Outcome = "Success"
+        };
+        var rs = new ResultSetDto();
+        rs.Columns.AddRange(["City", "State", "Payload"]);
+        rs.Rows.Add(["Austin", "TX", "{\"customer\":\"Acme\",\"active\":true}"]);
+        result.ResultSets.Add(rs);
+
+        object? copiedValue = null;
+        object? inspectedValue = null;
+
+        var cut = Render<ResultsGridPanel>(parameters => parameters
+            .Add(p => p.Last, result)
+            .Add(p => p.ActiveResult, 0)
+            .Add(p => p.OnCopyCell, v => { copiedValue = v; })
+            .Add(p => p.OnOpenCellInspector, v => { inspectedValue = v; })
+        );
+
+        // 1. Clicking quick copy button on "Austin" copies directly without opening overlay
+        await cut.InvokeAsync(() => cut.FindAll("td.cell-val")[0].QuerySelector("button[aria-label='Copy cell value']")!.Click());
+        Assert.Equal("Austin", copiedValue);
+        Assert.Null(inspectedValue);
+
+        // 2. Double-clicking short value "TX" copies directly without opening overlay
+        copiedValue = null;
+        await cut.InvokeAsync(() => cut.FindAll("td.cell-val")[1].DoubleClick());
+        Assert.Equal("TX", copiedValue);
+        Assert.Null(inspectedValue);
+
+        // 3. Double-clicking JSON payload opens the Cell Inspector overlay
+        copiedValue = null;
+        await cut.InvokeAsync(() => cut.FindAll("td.cell-val")[2].DoubleClick());
+        Assert.Null(copiedValue);
+        Assert.Equal("{\"customer\":\"Acme\",\"active\":true}", inspectedValue);
+    }
+
+    [Fact]
+    public void Landing_WorkspacePreview_PlacesToolbarBeforeTabs()
+    {
+        var markup = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Components", "Pages", "Landing.razor"));
+        var barIdx = markup.IndexOf("<div class=\"preview-ws-bar\">", StringComparison.Ordinal);
+        var tabsIdx = markup.IndexOf("<div class=\"preview-ws-tabs\">", StringComparison.Ordinal);
+        Assert.True(barIdx > 0 && tabsIdx > 0, "Preview toolbar and tabs should exist in Landing.razor");
+        Assert.True(barIdx < tabsIdx, "Toolbar (.preview-ws-bar) must appear before tabs (.preview-ws-tabs)");
+
+        var queryMarkup = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "Components", "Pages", "Query.razor"));
+        var qBarIdx = queryMarkup.IndexOf("<div class=\"row-inline ws-bar\">", StringComparison.Ordinal);
+        var qTabsIdx = queryMarkup.IndexOf("<div class=\"ws-tabs\">", StringComparison.Ordinal);
+        Assert.True(qBarIdx > 0 && qTabsIdx > 0, "Workspace toolbar and tabs should exist in Query.razor");
+        Assert.True(qBarIdx < qTabsIdx, "Toolbar (.ws-bar) must appear before tabs (.ws-tabs)");
     }
 }

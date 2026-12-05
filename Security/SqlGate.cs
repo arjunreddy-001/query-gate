@@ -447,7 +447,8 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         for (var i = 1; i < tokens.Count; i++)
         {
             var t = tokens[i].ToUpperInvariant();
-            if (t is "OR" or "REPLACE" or "TEMPORARY" or "TEMP" or "DEFINER" or "ALGORITHM" or "SQL" or "SECURITY" or "INVOKER")
+            if (t is "OR" or "REPLACE" or "TEMPORARY" or "TEMP" or "DEFINER" or "ALGORITHM" or "SQL" or "SECURITY" or "INVOKER"
+                or "UNIQUE" or "CONCURRENTLY" or "FULLTEXT" or "SPATIAL" or "CLUSTERED" or "NONCLUSTERED" or "ONLINE")
             {
                 continue;
             }
@@ -460,7 +461,7 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
     private static string? ExtractDdlTargetObject(string cleanSql, string targetType)
     {
         if (string.IsNullOrWhiteSpace(targetType)) return null;
-        var pattern = $@"\b(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER|DROP|RENAME)\s+{Regex.Escape(targetType)}\s+(?:IF(?:\s+NOT)?\s+EXISTS\s+)?([a-zA-Z0-9_`""\[\]]+(?:\.[a-zA-Z0-9_`""\[\]]+)?)";
+        var pattern = $@"\b(?:CREATE(?:\s+OR\s+REPLACE)?(?:\s+(?:UNIQUE|CONCURRENTLY|FULLTEXT|SPATIAL|CLUSTERED|NONCLUSTERED|TEMPORARY|TEMP))?|ALTER|DROP|RENAME)\s+{Regex.Escape(targetType)}\s+(?:IF(?:\s+NOT)?\s+EXISTS\s+)?(?:CONCURRENTLY\s+)?([a-zA-Z0-9_`""\[\]]+(?:\.[a-zA-Z0-9_`""\[\]]+)?)";
         var match = Regex.Match(cleanSql, pattern, RegexOptions.IgnoreCase);
         if (!match.Success) return null;
         var (schema, obj) = ObjectScope.Parse(match.Groups[1].Value);

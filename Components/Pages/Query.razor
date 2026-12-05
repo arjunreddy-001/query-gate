@@ -16,6 +16,7 @@
 @using System.Text
 @using System.Text.Json
 @using DbAccessManager.Components.Pages.QueryWorkspace
+@using DbAccessManager.Services.Providers
 @using Microsoft.SqlServer.TransactSql.ScriptDom
 
 <PageTitle>Query workspace · Query Gate</PageTitle>
@@ -47,8 +48,10 @@ else
                          UserId="@UserId"
                          OnRefreshMetadata="() => LoadMetadata(true)"
                          OnOpenErDiagram="OpenErDiagram"
+                         OnOpenIndexes="args => OpenIndexAdvisor(args?.Schema, args?.Table)"
                          OnInsertSelect="InsertSelect"
                          OnOpenObjectContextMenu="args => OpenObjectContextMenu(args.Args, args.Obj)"
+                         OnOpenColumnContextMenu="args => OpenColumnContextMenu(args.Args, args.Obj, args.ColumnName)"
                          OnCopyColumn="CopyColumn"
                          OnLoadSql="args => LoadSql(args.Sql, args.Name)"
                          OnPromptDeleteSaved="PromptDeleteSaved"
@@ -67,53 +70,8 @@ else
                 <span class="badge" style="background:rgba(255,255,255,0.25);color:#fff">RESTRICTED TARGET</span>
             </div>
         }
-        <div class="ws-tabs">
-            <button class="icon-btn sm" type="button" title="@(sideOpen == true ? "Hide object explorer (Ctrl+\\)" : "Show object explorer (Ctrl+\\)")" aria-label="@(sideOpen == true ? "Hide objects, saved queries and history" : "Show objects, saved queries and history")" aria-controls="workspace-panel" aria-expanded="@(sideOpen == true ? "true" : "false")" @onclick="ToggleSide"><Icon Name="list" /></button>
-            @foreach (var t in tabs)
-            {
-                var isEditing = editingTabId == t.Id;
-                <div class="ws-tab @(t.Id == activeId ? "active" : "") @(dragTabId == t.Id ? "dragging" : "") @(dragOverTabId == t.Id ? "drop-target" : "")"
-                     draggable="true"
-                     @onclick="() => Activate(t.Id)"
-                     @ondblclick="() => StartRenameTab(t)"
-                     @ondragstart="e => OnTabDragStart(e, t.Id)"
-                     @ondragenter="() => dragOverTabId = t.Id"
-                     @ondragleave="OnTabDragLeave"
-                     @ondragover:preventDefault
-                     @ondrop="e => OnTabDrop(e, t.Id)"
-                     @ondragend="OnTabDragEnd"
-                     title="@(t.LinkedFileName is not null ? $"File: {t.LinkedFileName} · Click to switch · Double-click to rename · Drag to reorder" : "Click to switch · Double-click to rename · Drag to reorder")">
-                    @if (isEditing)
-                    {
-                        <input class="tab-rename-input"
-                               @bind="editingTabName"
-                               @bind:event="oninput"
-                               @onclick:stopPropagation
-                               @ondblclick:stopPropagation
-                               @onkeydown="HandleTabRenameKey"
-                               @onblur="CommitTabRename"
-                               autofocus />
-                    }
-                    else
-                    {
-                        @if (t.LinkedFileName is not null)
-                        {
-                            <Icon Name="file" Class="ws-tab-file" />
-                        }
-                        <span>@t.Name</span>
-                        @if (t.IsDirty)
-                        {
-                            <span class="ws-tab-dirty" title="Unsaved file changes"></span>
-                        }
-                    }
-                    <button type="button" title="Close" draggable="false" @onclick:stopPropagation @ondragstart:stopPropagation @onclick="() => CloseTab(t.Id)">×</button>
-                </div>
-            }
-            <button class="btn btn-sm btn-ghost" @onclick="NewTab"><Icon Name="plus" />New</button>
-            <InputFile id="sql-file-input" OnChange="OnSqlFileSelected" accept=".sql" style="display:none" />
-        </div>
-
         <div class="row-inline ws-bar">
+            <button class="icon-btn sm" type="button" title="@(sideOpen == true ? "Hide object explorer (Ctrl+\\)" : "Show object explorer (Ctrl+\\)")" aria-label="@(sideOpen == true ? "Hide objects, saved queries and history" : "Show objects, saved queries and history")" aria-controls="workspace-panel" aria-expanded="@(sideOpen == true ? "true" : "false")" @onclick="ToggleSide"><Icon Name="list" /></button>
             @if (Current is not null && databases.FirstOrDefault(d => d.Id == Current.DatabaseId) is { } cd)
             {
                 <div class="db-selector-wrap">
@@ -198,6 +156,7 @@ else
                 <button class="btn btn-hover-expand" title="Open .sql script file" @onclick="TriggerOpenFile"><Icon Name="file" /><span class="btn-lbl">Open .sql</span></button>
                 <button class="btn btn-hover-expand" title="Editor preferences" @onclick="() => editingPreferences = true"><Icon Name="cog" /><span class="btn-lbl">Editor settings</span></button>
                 <button class="btn btn-hover-expand @(showAiPrompt ? "btn-primary" : "")" title="AI Assistant (Ctrl+I)" @onclick="ToggleAiPrompt"><Icon Name="sparkles" /><span class="btn-lbl">AI Assistant</span></button>
+                <button class="btn btn-hover-expand" title="Indexes &amp; Missing Index Advisor" @onclick="() => OpenIndexAdvisor(null, null)" disabled="@(Current is null)"><Icon Name="layers" /><span class="btn-lbl">Indexes</span></button>
                 <button class="btn btn-hover-expand" title="Entity-Relationship (ER) Diagram" @onclick="() => OpenErDiagram(null)" disabled="@(Current is null)"><Icon Name="grid" /><span class="btn-lbl">ER Diagram</span></button>
                 <button class="btn btn-hover-expand @(formMode ? "btn-primary" : "")" title="Form Mode: auto-generate form for parameterized queries" @onclick="ToggleFormMode"><Icon Name="edit" /><span class="btn-lbl">Form Mode@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</span></button>
             </div>
@@ -237,6 +196,7 @@ else
                         <button type="button" class="ws-overflow-item" @onclick="async () => { toolbarOverflow = false; await TriggerOpenFile(); }"><Icon Name="file" /><span>Open .sql</span></button>
                         <div class="ws-overflow-divider"></div>
                         <button type="button" class="ws-overflow-item @(showAiPrompt ? "active" : "")" @onclick="() => { toolbarOverflow = false; ToggleAiPrompt(); }"><Icon Name="sparkles" /><span>AI Assistant</span></button>
+                        <button type="button" class="ws-overflow-item" disabled="@(Current is null)" @onclick="() => { toolbarOverflow = false; OpenIndexAdvisor(null, null); }"><Icon Name="layers" /><span>Indexes &amp; Advisor</span></button>
                         <button type="button" class="ws-overflow-item" disabled="@(Current is null)" @onclick="() => { toolbarOverflow = false; OpenErDiagram(null); }"><Icon Name="grid" /><span>ER Diagram</span></button>
                         <button type="button" class="ws-overflow-item @(formMode ? "active" : "")" @onclick="async () => { toolbarOverflow = false; await ToggleFormMode(); }"><Icon Name="edit" /><span>Form Mode@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</span></button>
                         <div class="ws-overflow-divider"></div>
@@ -262,6 +222,51 @@ else
                 <input type="number" min="1" max="@maxTimeout" @bind="timeout" @bind:after="ValidateTimeout" placeholder="@defaultTimeout" />
                 <span class="unit">s</span>
             </div>
+        </div>
+
+        <div class="ws-tabs">
+            @foreach (var t in tabs)
+            {
+                var isEditing = editingTabId == t.Id;
+                <div class="ws-tab @(t.Id == activeId ? "active" : "") @(dragTabId == t.Id ? "dragging" : "") @(dragOverTabId == t.Id ? "drop-target" : "")"
+                     draggable="true"
+                     @onclick="() => Activate(t.Id)"
+                     @ondblclick="() => StartRenameTab(t)"
+                     @ondragstart="e => OnTabDragStart(e, t.Id)"
+                     @ondragenter="() => dragOverTabId = t.Id"
+                     @ondragleave="OnTabDragLeave"
+                     @ondragover:preventDefault
+                     @ondrop="e => OnTabDrop(e, t.Id)"
+                     @ondragend="OnTabDragEnd"
+                     title="@(t.LinkedFileName is not null ? $"{t.Name} ({t.LinkedFileName}) · Click to switch · Double-click to rename · Drag to reorder" : $"{t.Name} · Click to switch · Double-click to rename · Drag to reorder")">
+                    @if (isEditing)
+                    {
+                        <input class="tab-rename-input"
+                               @bind="editingTabName"
+                               @bind:event="oninput"
+                               @onclick:stopPropagation
+                               @ondblclick:stopPropagation
+                               @onkeydown="HandleTabRenameKey"
+                               @onblur="CommitTabRename"
+                               autofocus />
+                    }
+                    else
+                    {
+                        @if (t.LinkedFileName is not null)
+                        {
+                            <Icon Name="file" Class="ws-tab-file" />
+                        }
+                        <span class="ws-tab-label">@t.Name</span>
+                        @if (t.IsDirty)
+                        {
+                            <span class="ws-tab-dirty" title="Unsaved file changes"></span>
+                        }
+                    }
+                    <button type="button" class="ws-tab-close" title="Close tab" draggable="false" @onclick:stopPropagation @ondragstart:stopPropagation @onclick="() => CloseTab(t.Id)">×</button>
+                </div>
+            }
+            <button type="button" class="ws-tab-new" title="New query tab" @onclick="NewTab"><Icon Name="plus" /><span>New</span></button>
+            <InputFile id="sql-file-input" OnChange="OnSqlFileSelected" accept=".sql" style="display:none" />
         </div>
 
         @if (showAiPrompt)
@@ -463,6 +468,8 @@ else
                               OnCopyPlanXml="CopyPlanXml"
                               OnCopyMissingIndex="CopyMissingIndex"
                               OnInsertMissingIndexToEditor="InsertMissingIndexToEditor"
+                              OnExecuteMissingIndex="ExecuteGeneratedScript"
+                              OnCopyCell="CopyCell"
                               OnOpenCellInspector="OpenCellInspector"
                               OnRefreshChart="RenderChartAsync"
                               OutcomeClass="OutcomeClass" />
@@ -920,6 +927,12 @@ else
             <div class="context-menu-divider"></div>
             @if (o.Type == "Table")
             {
+                <button type="button" @onclick="() => RunContextAction(() => OpenIndexAdvisor(o.Schema, o.Name))">
+                    <Icon Name="layers" /> Indexes &amp; Missing Advisor
+                </button>
+                <button type="button" @onclick="() => RunContextAction(() => OpenScriptViewer(o.Schema, o.Name, o.Type, ScriptMode.CreateOrUpdate))">
+                    <Icon Name="code" /> Script Guarded Table DDL
+                </button>
                 <button type="button" @onclick="() => RunContextAction(() => OpenErDiagram(key))">
                     <Icon Name="grid" /> View in ER Diagram
                 </button>
@@ -934,6 +947,13 @@ else
                 </button>
                 <div class="context-menu-divider"></div>
             }
+            else
+            {
+                <button type="button" @onclick="() => RunContextAction(() => OpenScriptViewer(o.Schema, o.Name, o.Type, ScriptMode.CreateOrUpdate))">
+                    <Icon Name="code" /> Script Guarded View (CREATE / ALTER)
+                </button>
+                <div class="context-menu-divider"></div>
+            }
         }
         else
         {
@@ -943,6 +963,12 @@ else
             <button type="button" @onclick="() => RunContextAction(() => InsertTemplateExec(o))">
                 <Icon Name="code" /> Script EXEC Template
             </button>
+            <button type="button" @onclick="() => RunContextAction(() => OpenScriptViewer(o.Schema, o.Name, o.Type, ScriptMode.CreateOrUpdate))">
+                <Icon Name="shield" /> Script Guarded CREATE / ALTER
+            </button>
+            <button type="button" @onclick="() => RunContextAction(() => OpenScriptViewer(o.Schema, o.Name, o.Type, ScriptMode.DropIfExists))">
+                <Icon Name="trash" /> Script DROP IF EXISTS
+            </button>
             <div class="context-menu-divider"></div>
         }
 
@@ -951,6 +977,33 @@ else
         </button>
         <button type="button" @onclick="() => RunContextAction(() => CopyObjectName(key))">
             <Icon Name="copy" /> Copy Object Name
+        </button>
+    </div>
+}
+
+@if (colContextMenuVisible && colContextMenuObject is not null && !string.IsNullOrEmpty(colContextMenuColumn))
+{
+    var colObj = colContextMenuObject;
+    var colName = colContextMenuColumn;
+    <div class="context-menu-backdrop" @onclick="CloseColumnContextMenu" @oncontextmenu="CloseColumnContextMenu" @oncontextmenu:preventDefault></div>
+    <div class="oe-context-menu" style="left:@(colContextMenuX)px;top:@(colContextMenuY)px" @onclick:stopPropagation>
+        <div class="context-menu-header">
+            <Icon Name="code" />
+            <span style="overflow:hidden;text-overflow:ellipsis">@colObj.Schema.@colObj.Name.@colName</span>
+        </div>
+        <div class="context-menu-divider"></div>
+        <button type="button" @onclick="() => RunColumnContextAction(() => OpenScriptViewer(colObj.Schema, colObj.Name, colContextTypeName, ScriptMode.CreateOrUpdate, colName))">
+            <Icon Name="shield" /> Script ADD / ALTER Column (Guarded)
+        </button>
+        <button type="button" @onclick="() => RunColumnContextAction(() => OpenScriptViewer(colObj.Schema, colObj.Name, colContextTypeName, ScriptMode.CreateIfNotExists, colName))">
+            <Icon Name="plus" /> Script ADD Column IF NOT EXISTS
+        </button>
+        <button type="button" @onclick="() => RunColumnContextAction(() => OpenScriptViewer(colObj.Schema, colObj.Name, colContextTypeName, ScriptMode.DropIfExists, colName))">
+            <Icon Name="trash" /> Script DROP Column IF EXISTS
+        </button>
+        <div class="context-menu-divider"></div>
+        <button type="button" @onclick="() => RunColumnContextAction(() => CopyColumn(colName))">
+            <Icon Name="copy" /> Copy Column Name
         </button>
     </div>
 }
@@ -980,6 +1033,35 @@ else
                     InitialFocusTable="@erFocusTable"
                     OnQueryTable="OpenTableQueryFromEr"
                     OnClose="() => showErModal = false" />
+}
+
+@if (Current is not null)
+{
+    var activeModalDb = databases.FirstOrDefault(d => d.Id == Current.DatabaseId);
+    <IndexAdvisorModal IsOpen="showIndexAdvisorModal"
+                       DatabaseId="Current.DatabaseId"
+                       DatabaseName="@(activeModalDb?.Name ?? "")"
+                       Engine="@(activeModalDb?.Engine ?? DatabaseEngine.SqlServer)"
+                       FilterSchema="@indexAdvisorSchema"
+                       FilterTable="@indexAdvisorTable"
+                       Actor="Me"
+                       OnClose="() => showIndexAdvisorModal = false"
+                       OnLoadToEditor="LoadScriptFromModal"
+                       OnExecuteScript="ExecuteGeneratedScript"
+                       OnCopyText="CopyTextFromModal" />
+
+    <ScriptViewerModal IsOpen="showScriptViewerModal"
+                       DatabaseId="Current.DatabaseId"
+                       DatabaseName="@(activeModalDb?.Name ?? "")"
+                       Schema="@scriptViewerSchema"
+                       ObjectName="@scriptViewerObject"
+                       ObjectType="@scriptViewerType"
+                       ColumnName="@scriptViewerColumn"
+                       InitialMode="@scriptViewerMode"
+                       Actor="Me"
+                       OnClose="() => showScriptViewerModal = false"
+                       OnLoadToEditor="LoadScriptFromModal"
+                       OnCopyText="CopyTextFromModal" />
 }
 
 @code {
@@ -1815,6 +1897,52 @@ else
         action();
     }
 
+    private const string colContextTypeName = "Column";
+    private bool colContextMenuVisible;
+    private double colContextMenuX;
+    private double colContextMenuY;
+    private DbObjectInfo? colContextMenuObject;
+    private string? colContextMenuColumn;
+
+    private async Task OpenColumnContextMenu(MouseEventArgs e, DbObjectInfo o, string columnName)
+    {
+        CloseContextMenu();
+        colContextMenuObject = o;
+        colContextMenuColumn = columnName;
+        colContextMenuX = Math.Min(e.ClientX, 400);
+        colContextMenuY = Math.Min(e.ClientY, 650);
+        try
+        {
+            var clamped = await JS.InvokeAsync<double[]>("dbam.clampMenuCoords", e.ClientX, e.ClientY, 260, 220);
+            if (clamped is { Length: 2 })
+            {
+                colContextMenuX = clamped[0];
+                colContextMenuY = clamped[1];
+            }
+        }
+        catch { }
+        colContextMenuVisible = true;
+    }
+
+    private void CloseColumnContextMenu()
+    {
+        colContextMenuVisible = false;
+        colContextMenuObject = null;
+        colContextMenuColumn = null;
+    }
+
+    private async Task RunColumnContextAction(Func<Task> action)
+    {
+        CloseColumnContextMenu();
+        await action();
+    }
+
+    private void RunColumnContextAction(Action action)
+    {
+        CloseColumnContextMenu();
+        action();
+    }
+
     private async Task InsertSelectTop(DbObjectInfo o, int top)
     {
         var currentDb = databases.FirstOrDefault(d => d.Id == Current?.DatabaseId);
@@ -2502,6 +2630,52 @@ else
     // ER Diagram State & Methods
     private bool showErModal;
     private string? erFocusTable;
+
+    // Index Advisor & Guarded Script Modal State & Methods
+    private bool showIndexAdvisorModal;
+    private string? indexAdvisorSchema;
+    private string? indexAdvisorTable;
+    private bool showScriptViewerModal;
+    private string scriptViewerSchema = "";
+    private string scriptViewerObject = "";
+    private string scriptViewerType = "Table";
+    private string? scriptViewerColumn;
+    private ScriptMode scriptViewerMode = ScriptMode.CreateOrUpdate;
+
+    private void OpenIndexAdvisor(string? schema, string? table)
+    {
+        indexAdvisorSchema = schema;
+        indexAdvisorTable = table;
+        showIndexAdvisorModal = true;
+    }
+
+    private void OpenScriptViewer(string schema, string objectName, string objectType, ScriptMode mode, string? columnName = null)
+    {
+        scriptViewerSchema = schema;
+        scriptViewerObject = objectName;
+        scriptViewerType = objectType;
+        scriptViewerColumn = columnName;
+        scriptViewerMode = mode;
+        showScriptViewerModal = true;
+    }
+
+    private async Task LoadScriptFromModal(string sql)
+    {
+        await LoadSql(sql, null);
+        Say("Guarded script loaded into editor.");
+    }
+
+    private async Task ExecuteGeneratedScript(string sql)
+    {
+        await LoadSql(sql, null);
+        await Run();
+    }
+
+    private async Task CopyTextFromModal(string text)
+    {
+        await JS.InvokeVoidAsync("dbam.copy", text);
+        Say("Script copied to clipboard.");
+    }
 
     private void ToggleAiPrompt()
     {

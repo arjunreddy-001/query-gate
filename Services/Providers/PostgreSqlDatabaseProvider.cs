@@ -366,6 +366,35 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
         };
         dto.Operators.Add(opDto);
 
+        if (nodeType.Equals("Seq Scan", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(relation) &&
+            estRows > 500 &&
+            element.TryGetProperty("Filter", out var filterElem))
+        {
+            var filterText = filterElem.GetString() ?? "";
+            var filterCols = System.Text.RegularExpressions.Regex.Matches(filterText, @"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=|>|<|>=|<=|<>|IN|LIKE|ILIKE)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                .Select(m => m.Groups[1].Value)
+                .Where(c => !c.Equals("AND", StringComparison.OrdinalIgnoreCase) && !c.Equals("OR", StringComparison.OrdinalIgnoreCase) && !c.Equals("NOT", StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(4)
+                .ToList();
+            if (filterCols.Count > 0)
+            {
+                var schema = element.TryGetProperty("Schema", out var schElem) ? schElem.GetString() ?? "public" : "public";
+                var idxName = DbScriptBuilder.BuildDefaultIndexName(relation, filterCols);
+                var ddl = DbScriptBuilder.BuildGuardedIndexScript(
+                    DatabaseEngine.PostgreSql, schema, relation, idxName, "BTREE", false, filterCols);
+                var mi = new PlanMissingIndexDto
+                {
+                    Impact = Math.Min(95, Math.Round(costPct, 1)),
+                    Table = $"{schema}.{relation}",
+                    CreateIndexStatement = ddl
+                };
+                mi.EqualityColumns.AddRange(filterCols);
+                dto.MissingIndexes.Add(mi);
+            }
+        }
+
         if (element.TryGetProperty("Plans", out var childPlans) && childPlans.ValueKind == JsonValueKind.Array)
         {
             foreach (var child in childPlans.EnumerateArray())
@@ -376,5 +405,343 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
         }
 
         return currentId;
+    }
+
+    public async Task<List<TableIndexInfo>> GetIndexesAsync(string connectionString, string? schema = null, string? tableName = null, CancellationToken ct = default)
+    {
+        await using var conn = GetOrCreateDataSource(connectionString).CreateConnection();
+        await conn.OpenAsync(ct);
+
+        const string sql = @"
+            SELECT
+                ns.nspname AS schema_name,
+                tbl.relname AS table_name,
+                idx_cls.relname AS index_name,
+                am.amname AS index_type,
+                ix.indisunique AS is_unique,
+                ix.indisprimary AS is_primary,
+                COALESCE(
+                    (SELECT string_agg(
+                        CASE WHEN a.attname IS NOT NULL THEN a.attname ELSE 'expr' END, ', ' ORDER BY ord.pos)
+                     FROM unnest(ix.indkey) WITH ORDINALITY AS ord(attnum, pos)
+                     LEFT JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = ord.attnum
+                     WHERE ord.pos <= ix.indnkeyatts),
+                    ''
+                ) AS key_columns,
+                NULLIF(
+                    COALESCE(
+                        (SELECT string_agg(a.attname, ', ' ORDER BY ord.pos)
+                         FROM unnest(ix.indkey) WITH ORDINALITY AS ord(attnum, pos)
+                         JOIN pg_attribute a ON a.attrelid = tbl.oid AND a.attnum = ord.attnum
+                         WHERE ord.pos > ix.indnkeyatts),
+                        ''
+                    ),
+                    ''
+                ) AS included_columns,
+                pg_get_expr(ix.indpred, ix.indrelid) AS filter_def,
+                pg_relation_size(idx_cls.oid) AS size_bytes,
+                COALESCE(st.idx_scan, 0) AS idx_scan,
+                COALESCE(st.idx_tup_read, 0) AS idx_tup_read,
+                NOT ix.indisvalid AS is_disabled
+            FROM pg_index ix
+            JOIN pg_class tbl ON tbl.oid = ix.indrelid
+            JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+            JOIN pg_class idx_cls ON idx_cls.oid = ix.indexrelid
+            JOIN pg_am am ON am.oid = idx_cls.relam
+            LEFT JOIN pg_stat_user_indexes st ON st.indexrelid = idx_cls.oid
+            WHERE ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+              AND tbl.relkind IN ('r', 'p')
+              AND (@schema IS NULL OR ns.nspname = @schema)
+              AND (@table IS NULL OR tbl.relname = @table)
+            ORDER BY ns.nspname, tbl.relname, ix.indisprimary DESC, idx_cls.relname;";
+
+        var list = new List<TableIndexInfo>();
+        await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 30 };
+        cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new TableIndexInfo(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetString(2),
+                r.GetString(3).ToUpperInvariant(),
+                r.GetBoolean(4),
+                r.GetBoolean(5),
+                r.IsDBNull(6) ? "" : r.GetString(6),
+                r.IsDBNull(7) ? null : r.GetString(7),
+                r.IsDBNull(8) ? null : r.GetString(8),
+                r.IsDBNull(9) ? 0 : r.GetInt64(9),
+                UserSeeks: r.IsDBNull(10) ? null : r.GetInt64(10),
+                UserScans: r.IsDBNull(11) ? null : r.GetInt64(11),
+                UserUpdates: null,
+                IsDisabled: r.GetBoolean(12)));
+        }
+        return list;
+    }
+
+    public async Task<List<MissingIndexRecommendation>> FindMissingIndexesAsync(string connectionString, string? schema = null, string? tableName = null, CancellationToken ct = default)
+    {
+        await using var conn = GetOrCreateDataSource(connectionString).CreateConnection();
+        await conn.OpenAsync(ct);
+
+        var list = new List<MissingIndexRecommendation>();
+
+        // 1. Unindexed foreign keys
+        try
+        {
+            const string fkSql = @"
+                SELECT
+                    ns.nspname AS schema_name,
+                    tbl.relname AS table_name,
+                    att.attname AS column_name,
+                    con.conname AS fk_name
+                FROM pg_constraint con
+                JOIN pg_class tbl ON tbl.oid = con.conrelid
+                JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+                JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = con.conkey[1]
+                WHERE con.contype = 'f'
+                  AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+                  AND (@schema IS NULL OR ns.nspname = @schema)
+                  AND (@table IS NULL OR tbl.relname = @table)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM pg_index ix
+                      WHERE ix.indrelid = con.conrelid
+                        AND ix.indisvalid
+                        AND ix.indkey[0] = con.conkey[1]
+                  )
+                ORDER BY ns.nspname, tbl.relname, att.attname;";
+            await using var cmd = new NpgsqlCommand(fkSql, conn) { CommandTimeout = 20 };
+            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var sch = r.GetString(0);
+                var tbl = r.GetString(1);
+                var col = r.GetString(2);
+                var fkName = r.GetString(3);
+                var idxName = DbScriptBuilder.BuildDefaultIndexName(tbl, [col]);
+                var ddl = DbScriptBuilder.BuildGuardedIndexScript(
+                    DatabaseEngine.PostgreSql, sch, tbl, idxName, "BTREE", false, [col]);
+                list.Add(new MissingIndexRecommendation(
+                    sch, tbl, col, null, null, 35.0,
+                    $"Unindexed foreign key column '{col}' ({fkName}) leads to sequential scans on joins and deletes.",
+                    ddl,
+                    "Foreign Key Check"));
+            }
+        }
+        catch { }
+
+        // 2. High sequential scan tables
+        try
+        {
+            const string seqSql = @"
+                SELECT
+                    s.schemaname,
+                    s.relname,
+                    s.seq_scan,
+                    s.idx_scan,
+                    s.seq_tup_read,
+                    s.n_live_tup,
+                    (SELECT a.attname
+                     FROM pg_attribute a
+                     WHERE a.attrelid = s.relid AND a.attnum > 0 AND NOT a.attisdropped
+                     ORDER BY CASE WHEN a.attname IN ('created_at','updated_at','status','tenant_id','user_id') THEN 0 ELSE 1 END, a.attnum
+                     LIMIT 1) AS candidate_col
+                FROM pg_stat_user_tables s
+                WHERE s.seq_scan > COALESCE(s.idx_scan, 0)
+                  AND s.seq_tup_read > 5000
+                  AND s.n_live_tup > 500
+                  AND (@schema IS NULL OR s.schemaname = @schema)
+                  AND (@table IS NULL OR s.relname = @table)
+                ORDER BY s.seq_tup_read DESC
+                LIMIT 20;";
+            await using var cmd = new NpgsqlCommand(seqSql, conn) { CommandTimeout = 20 };
+            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var sch = r.GetString(0);
+                var tbl = r.GetString(1);
+                var seqScans = r.GetInt64(2);
+                var idxScans = r.IsDBNull(3) ? 0 : r.GetInt64(3);
+                var seqRows = r.GetInt64(4);
+                var liveRows = r.GetInt64(5);
+                var candCol = r.IsDBNull(6) ? "id" : r.GetString(6);
+
+                if (list.Any(x => x.Schema.Equals(sch, StringComparison.OrdinalIgnoreCase) && x.TableName.Equals(tbl, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                var idxName = DbScriptBuilder.BuildDefaultIndexName(tbl, [candCol]);
+                var ddl = DbScriptBuilder.BuildGuardedIndexScript(
+                    DatabaseEngine.PostgreSql, sch, tbl, idxName, "BTREE", false, [candCol]);
+                list.Add(new MissingIndexRecommendation(
+                    sch, tbl, candCol, null, null, 45.0,
+                    $"High sequential scan ratio ({seqScans:N0} seq scans vs {idxScans:N0} idx scans; {seqRows:N0} rows read across ~{liveRows:N0} rows). Verify WHERE/JOIN predicate columns before applying.",
+                    ddl,
+                    "Seq Scan Telemetry"));
+            }
+        }
+        catch { }
+
+        return list;
+    }
+
+    public async Task<List<TableStorageInfo>> GetTableStorageAsync(string connectionString, CancellationToken ct = default)
+    {
+        await using var conn = GetOrCreateDataSource(connectionString).CreateConnection();
+        await conn.OpenAsync(ct);
+
+        const string sql = @"
+            SELECT
+                ns.nspname AS schema_name,
+                cls.relname AS table_name,
+                COALESCE(st.n_live_tup, GREATEST(cls.reltuples::bigint, 0)) AS estimated_rows,
+                pg_total_relation_size(cls.oid) AS total_bytes,
+                pg_table_size(cls.oid) AS data_bytes,
+                pg_indexes_size(cls.oid) AS index_bytes,
+                GREATEST(pg_total_relation_size(cls.oid) - pg_table_size(cls.oid) - pg_indexes_size(cls.oid), 0) AS unused_bytes,
+                st.n_dead_tup AS dead_tuples,
+                (SELECT COUNT(*)::int FROM pg_index ix WHERE ix.indrelid = cls.oid) AS index_count
+            FROM pg_class cls
+            JOIN pg_namespace ns ON ns.oid = cls.relnamespace
+            LEFT JOIN pg_stat_user_tables st ON st.relid = cls.oid
+            WHERE cls.relkind IN ('r', 'p')
+              AND ns.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+            ORDER BY total_bytes DESC, ns.nspname, cls.relname;";
+
+        var list = new List<TableStorageInfo>();
+        await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 30 };
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            list.Add(new TableStorageInfo(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetInt64(2),
+                r.GetInt64(3),
+                r.GetInt64(4),
+                r.GetInt64(5),
+                r.GetInt64(6),
+                DeadTuples: r.IsDBNull(7) ? null : r.GetInt64(7),
+                IndexCount: r.GetInt32(8)));
+        }
+        return list;
+    }
+
+    public async Task<string?> GetGuardedObjectScriptAsync(string connectionString, string schema, string objectName, string objectType, ScriptMode mode, string? columnName = null, CancellationToken ct = default)
+    {
+        await using var conn = GetOrCreateDataSource(connectionString).CreateConnection();
+        await conn.OpenAsync(ct);
+
+        if (objectType.Equals("Column", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(columnName))
+        {
+            const string colSql = @"
+                SELECT column_name,
+                       pg_catalog.format_type(a.atttypid, a.atttypmod) AS full_type,
+                       is_nullable,
+                       column_default,
+                       is_identity
+                FROM information_schema.columns c
+                JOIN pg_namespace ns ON ns.nspname = c.table_schema
+                JOIN pg_class cls ON cls.relnamespace = ns.oid AND cls.relname = c.table_name
+                JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attname = c.column_name
+                WHERE c.table_schema = @schema AND c.table_name = @table AND c.column_name = @col;";
+            await using var cmd = new NpgsqlCommand(colSql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@schema", schema);
+            cmd.Parameters.AddWithValue("@table", objectName);
+            cmd.Parameters.AddWithValue("@col", columnName);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (!await r.ReadAsync(ct)) return null;
+            var spec = new ColumnDdlSpec(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetString(2).Equals("YES", StringComparison.OrdinalIgnoreCase),
+                r.IsDBNull(3) ? null : r.GetString(3),
+                !r.IsDBNull(4) && r.GetString(4).Equals("YES", StringComparison.OrdinalIgnoreCase));
+            return DbScriptBuilder.BuildGuardedColumnScript(DatabaseEngine.PostgreSql, schema, objectName, spec, mode);
+        }
+
+        if (objectType.Equals("Table", StringComparison.OrdinalIgnoreCase))
+        {
+            const string colsSql = @"
+                SELECT c.column_name,
+                       pg_catalog.format_type(a.atttypid, a.atttypmod) AS full_type,
+                       c.is_nullable,
+                       c.column_default,
+                       c.is_identity
+                FROM information_schema.columns c
+                JOIN pg_namespace ns ON ns.nspname = c.table_schema
+                JOIN pg_class cls ON cls.relnamespace = ns.oid AND cls.relname = c.table_name
+                JOIN pg_attribute a ON a.attrelid = cls.oid AND a.attname = c.column_name
+                WHERE c.table_schema = @schema AND c.table_name = @table
+                ORDER BY c.ordinal_position;";
+            var cols = new List<ColumnDdlSpec>();
+            await using (var cmd = new NpgsqlCommand(colsSql, conn) { CommandTimeout = 15 })
+            {
+                cmd.Parameters.AddWithValue("@schema", schema);
+                cmd.Parameters.AddWithValue("@table", objectName);
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    cols.Add(new ColumnDdlSpec(
+                        r.GetString(0),
+                        r.GetString(1),
+                        r.GetString(2).Equals("YES", StringComparison.OrdinalIgnoreCase),
+                        r.IsDBNull(3) ? null : r.GetString(3),
+                        !r.IsDBNull(4) && r.GetString(4).Equals("YES", StringComparison.OrdinalIgnoreCase)));
+                }
+            }
+            if (cols.Count == 0) return null;
+
+            const string pkSql = @"
+                SELECT kcu.column_name
+                FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+                WHERE tc.constraint_type = 'PRIMARY KEY'
+                  AND tc.table_schema = @schema AND tc.table_name = @table
+                ORDER BY kcu.ordinal_position;";
+            var pkCols = new List<string>();
+            await using (var cmd = new NpgsqlCommand(pkSql, conn) { CommandTimeout = 15 })
+            {
+                cmd.Parameters.AddWithValue("@schema", schema);
+                cmd.Parameters.AddWithValue("@table", objectName);
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct)) pkCols.Add(r.GetString(0));
+            }
+            return DbScriptBuilder.BuildGuardedTableScript(DatabaseEngine.PostgreSql, schema, objectName, cols, pkCols, mode);
+        }
+
+        if (objectType.Equals("View", StringComparison.OrdinalIgnoreCase))
+        {
+            const string viewSql = "SELECT pg_get_viewdef(c.oid, true) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = @schema AND c.relname = @obj;";
+            await using var cmd = new NpgsqlCommand(viewSql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@schema", schema);
+            cmd.Parameters.AddWithValue("@obj", objectName);
+            var raw = await cmd.ExecuteScalarAsync(ct) as string;
+            return DbScriptBuilder.BuildGuardedRoutineOrViewScript(DatabaseEngine.PostgreSql, schema, objectName, objectType, raw, mode);
+        }
+
+        if (objectType.Equals("Function", StringComparison.OrdinalIgnoreCase) ||
+            objectType.Equals("Procedure", StringComparison.OrdinalIgnoreCase))
+        {
+            const string fnSql = @"
+                SELECT pg_get_functiondef(p.oid)
+                FROM pg_proc p
+                JOIN pg_namespace n ON n.oid = p.pronamespace
+                WHERE n.nspname = @schema AND p.proname = @obj
+                LIMIT 1;";
+            await using var cmd = new NpgsqlCommand(fnSql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@schema", schema);
+            cmd.Parameters.AddWithValue("@obj", objectName);
+            var raw = await cmd.ExecuteScalarAsync(ct) as string;
+            return DbScriptBuilder.BuildGuardedRoutineOrViewScript(DatabaseEngine.PostgreSql, schema, objectName, objectType, raw, mode);
+        }
+
+        return null;
     }
 }

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using System.Xml.Linq;
+using DbAccessManager.Data;
+using DbAccessManager.Services.Providers;
 
 namespace DbAccessManager.Services;
 
@@ -129,19 +131,29 @@ public static class ExecutionPlanParser
                     mi.IncludedColumns.AddRange(cols);
             }
 
-            var keyCols = mi.EqualityColumns.Concat(mi.InequalityColumns).ToList();
-            var firstColClean = (keyCols.FirstOrDefault() ?? "col").Trim('[', ']').Replace(" ", "_");
-            var tableClean = table.Trim('[', ']').Replace(" ", "_");
+            var keyCols = mi.EqualityColumns.Concat(mi.InequalityColumns)
+                .Select(c => c.Trim('[', ']'))
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .ToList();
+            var incCols = mi.IncludedColumns
+                .Select(c => c.Trim('[', ']'))
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .ToList();
+            var cleanSchema = schema.Trim('[', ']');
+            var cleanTable = table.Trim('[', ']');
+            var firstColClean = (keyCols.FirstOrDefault() ?? "col").Replace(" ", "_");
+            var tableClean = cleanTable.Replace(" ", "_");
             var indexName = $"IX_{tableClean}_{firstColClean}";
 
-            var ddl = new StringBuilder();
-            ddl.Append($"CREATE NONCLUSTERED INDEX [{indexName}] ON {fullTable} ({string.Join(", ", keyCols)})");
-            if (mi.IncludedColumns.Count > 0)
-            {
-                ddl.Append($" INCLUDE ({string.Join(", ", mi.IncludedColumns)})");
-            }
-            ddl.Append(';');
-            mi.CreateIndexStatement = ddl.ToString();
+            mi.CreateIndexStatement = DbScriptBuilder.BuildGuardedIndexScript(
+                DatabaseEngine.SqlServer,
+                cleanSchema,
+                cleanTable,
+                indexName,
+                "NONCLUSTERED",
+                false,
+                keyCols,
+                incCols);
 
             dto.MissingIndexes.Add(mi);
         }

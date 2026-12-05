@@ -1064,31 +1064,15 @@ public sealed class ExecutionService(
             .Where(s => !s.IsNestedDefinition && IsDefinitionDdlStatement(s.Type))
             .ToList();
 
-        foreach (var stmt in definitionDdlStatements)
-        {
-            var (label, verb, objKind) = FormatDefinitionDdlLabel(stmt.Type);
-            result.Items.Add(new ImpactItem
-            {
-                StatementType = label,
-                TargetObject = stmt.TargetObject,
-                Summary = !string.IsNullOrEmpty(stmt.TargetObject)
-                    ? $"Will {verb} {objKind} '{stmt.TargetObject}'."
-                    : $"Will execute {label} statement: {stmt.Preview}.",
-                Severity = "warn"
-            });
-        }
-
-        if (ddlRequirements.Count > 0 || ddlStatements.Count > 0)
+        var ddlCountResults = new List<(ObjectRequirement Req, long? Count, bool Consumed)>();
+        if (ddlRequirements.Count > 0)
         {
             await using var conn = provider.CreateConnection(connectionString);
             try
             {
                 await conn.OpenAsync(ct);
-                var processedObjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
                 foreach (var req in ddlRequirements)
                 {
-                    processedObjects.Add(req.TargetDisplay);
                     long? count = null;
                     try
                     {
@@ -1106,37 +1090,7 @@ public sealed class ExecutionService(
                     {
                         // Object might not be a table or doesn't exist
                     }
-
-                    var isDrop = req.Permission == Perm.Drop;
-                    var actionName = isDrop ? "DROP" : "TRUNCATE";
-                    var countMsg = count.HasValue
-                        ? (count.Value == 0 ? "table is currently empty (0 rows)" : $"table currently contains {count.Value:N0} record(s)")
-                        : "schema object will be removed";
-
-                    result.Items.Add(new ImpactItem
-                    {
-                        StatementType = actionName,
-                        TargetObject = req.TargetDisplay,
-                        ExistingRowCount = count,
-                        Summary = $"Will {actionName.ToLowerInvariant()} '{req.TargetDisplay}': {countMsg}.",
-                        Severity = "danger"
-                    });
-                }
-
-                if (ddlStatements.Count > 0 && ddlRequirements.Count == 0)
-                {
-                    foreach (var s in ddlStatements)
-                    {
-                        result.Items.Add(new ImpactItem
-                        {
-                            StatementType = s.Type,
-                            TargetObject = s.TargetObject,
-                            Summary = !string.IsNullOrEmpty(s.TargetObject)
-                                ? $"Will drop '{s.TargetObject}'."
-                                : $"Will execute {s.Type} statement: {s.Preview}.",
-                            Severity = "danger"
-                        });
-                    }
+                    ddlCountResults.Add((req, count, false));
                 }
             }
             catch (Exception ex)
@@ -1153,6 +1107,9 @@ public sealed class ExecutionService(
         var isMySqlDdl = (database.Engine is DatabaseEngine.MySql or DatabaseEngine.MariaDb) &&
                          (ddlStatements.Count > 0 || definitionDdlStatements.Count > 0);
 
+        long totalDmlRows = 0;
+        var dmlDryRunSucceeded = false;
+
         if (hasDml && !isMySqlDdl)
         {
             await using var connection = provider.CreateConnection(connectionString);
@@ -1160,7 +1117,6 @@ public sealed class ExecutionService(
             await using var tx = await connection.BeginTransactionAsync(ct);
             try
             {
-                long totalDmlRows = 0;
                 foreach (var batch in analysis.Batches)
                 {
                     await using var cmd = connection.CreateCommand();
@@ -1194,23 +1150,8 @@ public sealed class ExecutionService(
                 }
 
                 await tx.RollbackAsync(CancellationToken.None);
-
                 result.TotalRowsAffected += totalDmlRows;
-
-                foreach (var stmt in dmlStatements)
-                {
-                    var targetObj = analysis.ObjectRequirements.FirstOrDefault(o => !o.IsNestedDefinition && o.Permission == stmt.Permission)?.TargetDisplay;
-                    var isDelete = stmt.Type == "DELETE";
-                    var isUnfiltered = analysis.TopLevelUnfilteredWrites.Any(u => u.Contains(stmt.Type, StringComparison.OrdinalIgnoreCase));
-                    result.Items.Add(new ImpactItem
-                    {
-                        StatementType = stmt.Type,
-                        TargetObject = targetObj,
-                        RowsAffected = totalDmlRows,
-                        Summary = $"Will {stmt.Type.ToLowerInvariant()} {totalDmlRows:N0} record(s)" + (!string.IsNullOrEmpty(targetObj) ? $" in '{targetObj}'" : "") + ".",
-                        Severity = isDelete || isUnfiltered ? "danger" : "warn"
-                    });
-                }
+                dmlDryRunSucceeded = true;
             }
             catch (Exception ex)
             {
@@ -1222,6 +1163,100 @@ public sealed class ExecutionService(
         else if (hasDml && isMySqlDdl)
         {
             result.Warnings.Add("Script contains mixed DDL and DML on MySQL/MariaDB; exact row count dry-run was skipped to prevent implicit commit.");
+        }
+
+        // Emit impact items in exact statement execution order so sequential scripts
+        // (e.g. DROP PROCEDURE IF EXISTS followed by CREATE PROCEDURE) appear in true runtime order.
+        foreach (var stmt in analysis.Statements.Where(s => !s.IsNestedDefinition))
+        {
+            if (IsDefinitionDdlStatement(stmt.Type))
+            {
+                var (label, verb, objKind) = FormatDefinitionDdlLabel(stmt.Type);
+                result.Items.Add(new ImpactItem
+                {
+                    StatementType = label,
+                    TargetObject = stmt.TargetObject,
+                    Summary = !string.IsNullOrEmpty(stmt.TargetObject)
+                        ? $"Will {verb} {objKind} '{stmt.TargetObject}'."
+                        : $"Will execute {label} statement: {stmt.Preview}.",
+                    Severity = "warn"
+                });
+                continue;
+            }
+
+            if (stmt.Type is "DROP" or "TRUNCATE" || stmt.Type.StartsWith("Drop", StringComparison.OrdinalIgnoreCase))
+            {
+                var expectedPerm = stmt.Type.StartsWith("TRUNCATE", StringComparison.OrdinalIgnoreCase) ? Perm.Truncate : Perm.Drop;
+                var matchedIndices = new List<int>();
+                for (var i = 0; i < ddlCountResults.Count; i++)
+                {
+                    if (ddlCountResults[i].Consumed) continue;
+                    var req = ddlCountResults[i].Req;
+                    if (!string.Equals(req.Permission, expectedPerm, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.IsNullOrEmpty(stmt.TargetObject) ||
+                        string.Equals(req.TargetDisplay, stmt.TargetObject, StringComparison.OrdinalIgnoreCase) ||
+                        stmt.Type.Equals("DROPTABLE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedIndices.Add(i);
+                        if (!stmt.Type.Equals("DROPTABLE", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(stmt.TargetObject))
+                        {
+                            break;
+                        }
+                    }
+                }
+
+                if (matchedIndices.Count > 0)
+                {
+                    foreach (var idx in matchedIndices)
+                    {
+                        var entry = ddlCountResults[idx];
+                        ddlCountResults[idx] = (entry.Req, entry.Count, true);
+                        var isDrop = entry.Req.Permission == Perm.Drop;
+                        var actionName = isDrop ? "DROP" : "TRUNCATE";
+                        var countMsg = entry.Count.HasValue
+                            ? (entry.Count.Value == 0 ? "table is currently empty (0 rows)" : $"table currently contains {entry.Count.Value:N0} record(s)")
+                            : "schema object will be removed";
+
+                        result.Items.Add(new ImpactItem
+                        {
+                            StatementType = actionName,
+                            TargetObject = entry.Req.TargetDisplay,
+                            ExistingRowCount = entry.Count,
+                            Summary = $"Will {actionName.ToLowerInvariant()} '{entry.Req.TargetDisplay}': {countMsg}.",
+                            Severity = "danger"
+                        });
+                    }
+                }
+                else
+                {
+                    var (dropLabel, dropKind) = FormatDropDdlLabel(stmt.Type);
+                    result.Items.Add(new ImpactItem
+                    {
+                        StatementType = dropLabel,
+                        TargetObject = stmt.TargetObject,
+                        Summary = !string.IsNullOrEmpty(stmt.TargetObject)
+                            ? $"Will drop {dropKind} '{stmt.TargetObject}'."
+                            : $"Will execute {dropLabel} statement: {stmt.Preview}.",
+                        Severity = "danger"
+                    });
+                }
+                continue;
+            }
+
+            if (dmlDryRunSucceeded && stmt.Type is "UPDATE" or "DELETE" or "INSERT" or "REPLACE" or "MERGE")
+            {
+                var targetObj = analysis.ObjectRequirements.FirstOrDefault(o => !o.IsNestedDefinition && o.Permission == stmt.Permission)?.TargetDisplay;
+                var isDelete = stmt.Type == "DELETE";
+                var isUnfiltered = analysis.TopLevelUnfilteredWrites.Any(u => u.Contains(stmt.Type, StringComparison.OrdinalIgnoreCase));
+                result.Items.Add(new ImpactItem
+                {
+                    StatementType = stmt.Type,
+                    TargetObject = targetObj,
+                    RowsAffected = totalDmlRows,
+                    Summary = $"Will {stmt.Type.ToLowerInvariant()} {totalDmlRows:N0} record(s)" + (!string.IsNullOrEmpty(targetObj) ? $" in '{targetObj}'" : "") + ".",
+                    Severity = isDelete || isUnfiltered ? "danger" : "warn"
+                });
+            }
         }
 
         result.DurationMs = stopwatch.ElapsedMilliseconds;
@@ -1266,6 +1301,17 @@ public sealed class ExecutionService(
         "ALTERVIEW" => ("ALTER VIEW", "alter", "view"),
         "CREATEORALTERVIEW" => ("CREATE OR ALTER VIEW", "create or alter", "view"),
         _ => (statementType, "execute", "object")
+    };
+
+    private static (string Label, string Kind) FormatDropDdlLabel(string statementType) => statementType.ToUpperInvariant() switch
+    {
+        "DROPPROCEDURE" => ("DROP PROCEDURE", "procedure"),
+        "DROPFUNCTION" => ("DROP FUNCTION", "function"),
+        "DROPVIEW" => ("DROP VIEW", "view"),
+        "DROPINDEX" => ("DROP INDEX", "index"),
+        "DROPTABLE" => ("DROP TABLE", "table"),
+        "TRUNCATETABLE" or "TRUNCATE" => ("TRUNCATE", "table"),
+        _ => (statementType, "object")
     };
 
     private static string QuoteIdentifier(DatabaseEngine engine, string? schema, string objectName)

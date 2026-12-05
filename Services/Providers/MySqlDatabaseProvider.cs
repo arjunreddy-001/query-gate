@@ -411,6 +411,31 @@ public class MySqlDatabaseProvider : IDatabaseProvider
                 IsWarning = isScan && rowsExamined > 1000,
                 WarningMessage = isScan && rowsExamined > 1000 ? $"Full table scan on {tableName} with ~{rowsExamined:N0} examined rows." : null
             });
+
+            if (isScan && rowsExamined > 500 && !string.IsNullOrWhiteSpace(tableName) &&
+                tbl.TryGetProperty("attached_condition", out var condElem))
+            {
+                var condText = condElem.GetString() ?? "";
+                var filterCols = System.Text.RegularExpressions.Regex.Matches(condText, @"`([a-zA-Z0-9_]+)`\s*(?:=|>|<|>=|<=|<>|IN|LIKE)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+                    .Select(m => m.Groups[1].Value)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Take(4)
+                    .ToList();
+                if (filterCols.Count > 0)
+                {
+                    var idxName = DbScriptBuilder.BuildDefaultIndexName(tableName, filterCols);
+                    var ddl = DbScriptBuilder.BuildGuardedIndexScript(
+                        DatabaseEngine.MySql, "", tableName, idxName, "BTREE", false, filterCols);
+                    var mi = new PlanMissingIndexDto
+                    {
+                        Impact = Math.Min(90, Math.Round(Math.Min(100, rowsExamined / 100.0), 1)),
+                        Table = tableName,
+                        CreateIndexStatement = ddl
+                    };
+                    mi.EqualityColumns.AddRange(filterCols);
+                    dto.MissingIndexes.Add(mi);
+                }
+            }
         }
 
         if (element.TryGetProperty("nested_loop", out var nl) && nl.ValueKind == JsonValueKind.Array)
@@ -430,5 +455,327 @@ public class MySqlDatabaseProvider : IDatabaseProvider
         }
 
         return createdNodeId;
+    }
+
+    public async Task<List<TableIndexInfo>> GetIndexesAsync(string connectionString, string? schema = null, string? tableName = null, CancellationToken ct = default)
+    {
+        await using var conn = new MySqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        const string sql = @"
+            SELECT
+                s.TABLE_SCHEMA,
+                s.TABLE_NAME,
+                s.INDEX_NAME,
+                s.INDEX_TYPE,
+                MIN(s.NON_UNIQUE) = 0 AS is_unique,
+                s.INDEX_NAME = 'PRIMARY' AS is_primary,
+                GROUP_CONCAT(s.COLUMN_NAME ORDER BY s.SEQ_IN_INDEX SEPARATOR ', ') AS key_columns,
+                MAX(s.CARDINALITY) AS cardinality
+            FROM information_schema.STATISTICS s
+            WHERE s.TABLE_SCHEMA = COALESCE(@schema, DATABASE())
+              AND (@table IS NULL OR s.TABLE_NAME = @table)
+            GROUP BY s.TABLE_SCHEMA, s.TABLE_NAME, s.INDEX_NAME, s.INDEX_TYPE
+            ORDER BY s.TABLE_SCHEMA, s.TABLE_NAME, is_primary DESC, s.INDEX_NAME;";
+
+        var rawRows = new List<(string Schema, string Table, string Name, string Type, bool Unique, bool Pk, string Cols)>();
+        await using (var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 30 })
+        {
+            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                rawRows.Add((
+                    r.GetString(0),
+                    r.GetString(1),
+                    r.GetString(2),
+                    r.GetString(3),
+                    r.GetBoolean(4),
+                    r.GetBoolean(5),
+                    r.IsDBNull(6) ? "" : r.GetString(6)));
+            }
+        }
+
+        var sizeMap = new Dictionary<(string, string, string), long>();
+        try
+        {
+            const string sizeSql = @"
+                SELECT
+                    database_name,
+                    table_name,
+                    index_name,
+                    SUM(stat_value) * @@innodb_page_size AS size_bytes
+                FROM mysql.innodb_index_stats
+                WHERE database_name = COALESCE(@schema, DATABASE())
+                  AND stat_name = 'size'
+                GROUP BY database_name, table_name, index_name;";
+            await using var cmd = new MySqlCommand(sizeSql, conn) { CommandTimeout = 10 };
+            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var bytes = r.IsDBNull(3) ? 0L : Convert.ToInt64(r.GetValue(3));
+                sizeMap[(r.GetString(0), r.GetString(1), r.GetString(2))] = bytes;
+            }
+        }
+        catch { }
+
+        return rawRows.Select(x =>
+        {
+            sizeMap.TryGetValue((x.Schema, x.Table, x.Name), out var bytes);
+            return new TableIndexInfo(
+                x.Schema,
+                x.Table,
+                x.Name,
+                x.Type,
+                x.Unique,
+                x.Pk,
+                x.Cols,
+                SizeBytes: bytes);
+        }).ToList();
+    }
+
+    public async Task<List<MissingIndexRecommendation>> FindMissingIndexesAsync(string connectionString, string? schema = null, string? tableName = null, CancellationToken ct = default)
+    {
+        await using var conn = new MySqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        var list = new List<MissingIndexRecommendation>();
+
+        // 1. Unindexed foreign keys
+        try
+        {
+            const string fkSql = @"
+                SELECT
+                    kcu.TABLE_SCHEMA,
+                    kcu.TABLE_NAME,
+                    kcu.COLUMN_NAME,
+                    kcu.CONSTRAINT_NAME
+                FROM information_schema.KEY_COLUMN_USAGE kcu
+                WHERE kcu.TABLE_SCHEMA = COALESCE(@schema, DATABASE())
+                  AND (@table IS NULL OR kcu.TABLE_NAME = @table)
+                  AND kcu.REFERENCED_TABLE_NAME IS NOT NULL
+                  AND kcu.ORDINAL_POSITION = 1
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM information_schema.STATISTICS s
+                      WHERE s.TABLE_SCHEMA = kcu.TABLE_SCHEMA
+                        AND s.TABLE_NAME = kcu.TABLE_NAME
+                        AND s.COLUMN_NAME = kcu.COLUMN_NAME
+                        AND s.SEQ_IN_INDEX = 1
+                  )
+                ORDER BY kcu.TABLE_NAME, kcu.COLUMN_NAME;";
+            await using var cmd = new MySqlCommand(fkSql, conn) { CommandTimeout = 20 };
+            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var sch = r.GetString(0);
+                var tbl = r.GetString(1);
+                var col = r.GetString(2);
+                var fkName = r.GetString(3);
+                var idxName = DbScriptBuilder.BuildDefaultIndexName(tbl, [col]);
+                var ddl = DbScriptBuilder.BuildGuardedIndexScript(Engine, sch, tbl, idxName, "BTREE", false, [col]);
+                list.Add(new MissingIndexRecommendation(
+                    sch, tbl, col, null, null, 35.0,
+                    $"Unindexed foreign key column '{col}' ({fkName}) can cause full table scans on joins and deletes.",
+                    ddl,
+                    "Foreign Key Check"));
+            }
+        }
+        catch { }
+
+        // 2. Full table scan stats from sys schema (when accessible)
+        try
+        {
+            const string scanSql = @"
+                SELECT
+                    object_schema,
+                    object_name,
+                    rows_full_scanned,
+                    latency
+                FROM sys.schema_tables_with_full_table_scans
+                WHERE object_schema = COALESCE(@schema, DATABASE())
+                  AND (@table IS NULL OR object_name = @table)
+                  AND rows_full_scanned > 5000
+                ORDER BY rows_full_scanned DESC
+                LIMIT 15;";
+            await using var cmd = new MySqlCommand(scanSql, conn) { CommandTimeout = 10 };
+            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                var sch = r.GetString(0);
+                var tbl = r.GetString(1);
+                var rowsScanned = Convert.ToInt64(r.GetValue(2));
+                if (list.Any(x => x.Schema.Equals(sch, StringComparison.OrdinalIgnoreCase) && x.TableName.Equals(tbl, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                var idxName = DbScriptBuilder.BuildDefaultIndexName(tbl, ["filter_col"]);
+                var ddl = DbScriptBuilder.BuildGuardedIndexScript(Engine, sch, tbl, idxName, "BTREE", false, ["filter_col"]);
+                list.Add(new MissingIndexRecommendation(
+                    sch, tbl, "filter_col", null, null, 40.0,
+                    $"Detected {rowsScanned:N0} rows read via full table scans. Replace 'filter_col' with your WHERE/JOIN column before applying.",
+                    ddl,
+                    "Full Table Scan Monitor"));
+            }
+        }
+        catch { }
+
+        return list;
+    }
+
+    public async Task<List<TableStorageInfo>> GetTableStorageAsync(string connectionString, CancellationToken ct = default)
+    {
+        await using var conn = new MySqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        const string sql = @"
+            SELECT
+                t.TABLE_SCHEMA,
+                t.TABLE_NAME,
+                COALESCE(t.TABLE_ROWS, 0) AS est_rows,
+                COALESCE(t.DATA_LENGTH, 0) AS data_bytes,
+                COALESCE(t.INDEX_LENGTH, 0) AS index_bytes,
+                COALESCE(t.DATA_FREE, 0) AS free_bytes,
+                (SELECT COUNT(DISTINCT s.INDEX_NAME)
+                 FROM information_schema.STATISTICS s
+                 WHERE s.TABLE_SCHEMA = t.TABLE_SCHEMA AND s.TABLE_NAME = t.TABLE_NAME) AS index_count
+            FROM information_schema.TABLES t
+            WHERE t.TABLE_SCHEMA = DATABASE()
+              AND t.TABLE_TYPE = 'BASE TABLE'
+            ORDER BY (COALESCE(t.DATA_LENGTH, 0) + COALESCE(t.INDEX_LENGTH, 0)) DESC, t.TABLE_NAME;";
+
+        var list = new List<TableStorageInfo>();
+        await using var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 30 };
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        while (await r.ReadAsync(ct))
+        {
+            var dataBytes = Convert.ToInt64(r.GetValue(3));
+            var indexBytes = Convert.ToInt64(r.GetValue(4));
+            var freeBytes = Convert.ToInt64(r.GetValue(5));
+            list.Add(new TableStorageInfo(
+                r.GetString(0),
+                r.GetString(1),
+                Convert.ToInt64(r.GetValue(2)),
+                dataBytes + indexBytes + freeBytes,
+                dataBytes,
+                indexBytes,
+                freeBytes,
+                DeadTuples: null,
+                IndexCount: Convert.ToInt32(r.GetValue(6))));
+        }
+        return list;
+    }
+
+    public async Task<string?> GetGuardedObjectScriptAsync(string connectionString, string schema, string objectName, string objectType, ScriptMode mode, string? columnName = null, CancellationToken ct = default)
+    {
+        await using var conn = new MySqlConnection(connectionString);
+        await conn.OpenAsync(ct);
+
+        if (objectType.Equals("Column", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(columnName))
+        {
+            const string colSql = @"
+                SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = COALESCE(NULLIF(@schema, ''), DATABASE())
+                  AND TABLE_NAME = @table
+                  AND COLUMN_NAME = @col;";
+            await using var cmd = new MySqlCommand(colSql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@schema", schema);
+            cmd.Parameters.AddWithValue("@table", objectName);
+            cmd.Parameters.AddWithValue("@col", columnName);
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            if (!await r.ReadAsync(ct)) return null;
+            var spec = new ColumnDdlSpec(
+                r.GetString(0),
+                r.GetString(1),
+                r.GetString(2).Equals("YES", StringComparison.OrdinalIgnoreCase),
+                r.IsDBNull(3) ? null : FormatMySqlDefault(r.GetString(3)),
+                !r.IsDBNull(4) && r.GetString(4).Contains("auto_increment", StringComparison.OrdinalIgnoreCase));
+            var targetSchema = string.IsNullOrWhiteSpace(schema) ? conn.Database : schema;
+            return DbScriptBuilder.BuildGuardedColumnScript(Engine, targetSchema, objectName, spec, mode);
+        }
+
+        if (objectType.Equals("Table", StringComparison.OrdinalIgnoreCase))
+        {
+            const string colsSql = @"
+                SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, COLUMN_KEY
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = COALESCE(NULLIF(@schema, ''), DATABASE())
+                  AND TABLE_NAME = @table
+                ORDER BY ORDINAL_POSITION;";
+            var cols = new List<ColumnDdlSpec>();
+            var pkCols = new List<string>();
+            await using (var cmd = new MySqlCommand(colsSql, conn) { CommandTimeout = 15 })
+            {
+                cmd.Parameters.AddWithValue("@schema", schema);
+                cmd.Parameters.AddWithValue("@table", objectName);
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                while (await r.ReadAsync(ct))
+                {
+                    var name = r.GetString(0);
+                    cols.Add(new ColumnDdlSpec(
+                        name,
+                        r.GetString(1),
+                        r.GetString(2).Equals("YES", StringComparison.OrdinalIgnoreCase),
+                        r.IsDBNull(3) ? null : FormatMySqlDefault(r.GetString(3)),
+                        !r.IsDBNull(4) && r.GetString(4).Contains("auto_increment", StringComparison.OrdinalIgnoreCase)));
+                    if (!r.IsDBNull(5) && r.GetString(5).Equals("PRI", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pkCols.Add(name);
+                    }
+                }
+            }
+            if (cols.Count == 0) return null;
+            var targetSchema = string.IsNullOrWhiteSpace(schema) ? conn.Database : schema;
+            return DbScriptBuilder.BuildGuardedTableScript(Engine, targetSchema, objectName, cols, pkCols, mode);
+        }
+
+        if (objectType.Equals("View", StringComparison.OrdinalIgnoreCase) ||
+            objectType.Equals("Procedure", StringComparison.OrdinalIgnoreCase) ||
+            objectType.Equals("Function", StringComparison.OrdinalIgnoreCase))
+        {
+            var kind = objectType.ToUpperInvariant() switch
+            {
+                "PROCEDURE" => "PROCEDURE",
+                "FUNCTION" => "FUNCTION",
+                _ => "VIEW"
+            };
+            var qualified = DbScriptBuilder.QuoteQualified(Engine, string.IsNullOrWhiteSpace(schema) ? null : schema, objectName);
+            string? raw = null;
+            try
+            {
+                await using var cmd = new MySqlCommand($"SHOW CREATE {kind} {qualified};", conn) { CommandTimeout = 15 };
+                await using var r = await cmd.ExecuteReaderAsync(ct);
+                if (await r.ReadAsync(ct))
+                {
+                    // SHOW CREATE VIEW col 1 is Create View; SHOW CREATE PROCEDURE/FUNCTION col 2 is Create Procedure/Function
+                    var colIdx = kind == "VIEW" ? 1 : 2;
+                    if (r.FieldCount > colIdx && !r.IsDBNull(colIdx))
+                    {
+                        raw = r.GetString(colIdx);
+                    }
+                }
+            }
+            catch { }
+            return DbScriptBuilder.BuildGuardedRoutineOrViewScript(Engine, schema, objectName, objectType, raw, mode);
+        }
+
+        return null;
+    }
+
+    private static string FormatMySqlDefault(string val)
+    {
+        if (val.Equals("CURRENT_TIMESTAMP", StringComparison.OrdinalIgnoreCase) ||
+            val.Equals("CURRENT_TIMESTAMP()", StringComparison.OrdinalIgnoreCase) ||
+            decimal.TryParse(val, out _))
+        {
+            return val;
+        }
+        return $"'{val.Replace("'", "''")}'";
     }
 }

@@ -175,6 +175,8 @@
         Say(result, "User created.");
         if (!result.Ok) return;
         var email = newEmail.Trim();
+        if (grantOnCreate && !newAccess.HasAccessToGrant)
+            Say("User created, but no database was selected, so no access was granted. Use Grant access on the user row.", true);
         if (grantOnCreate && newAccess.HasAccessToGrant)
         {
             await using var db = await DbFactory.CreateDbContextAsync();

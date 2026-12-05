@@ -1,0 +1,392 @@
+@using System.Globalization
+@using System.Text
+@using DbAccessManager.Data
+@using DbAccessManager.Security
+@using DbAccessManager.Services
+@using DbAccessManager.Services.Providers
+@inject DatabaseToolsService Tools
+@inject IJSRuntime JS
+
+@if (Database is not null)
+{
+    var filtered = FilteredTables.ToList();
+    var totalFootprint = tables.Sum(t => t.TotalBytes);
+    var totalData = tables.Sum(t => t.DataBytes);
+    var totalIdx = tables.Sum(t => t.IndexBytes);
+    var totalRows = tables.Sum(t => t.EstimatedRows);
+    var idxSharePct = totalFootprint > 0 ? Math.Round(totalIdx * 100.0 / totalFootprint, 1) : 0;
+    var dataSharePct = totalFootprint > 0 ? Math.Round(totalData * 100.0 / totalFootprint, 1) : 0;
+
+    <div class="modal-back" @onclick="OnClose">
+        <div class="modal" style="max-width:1040px;width:95vw" @onclick:stopPropagation>
+            <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div style="display:flex;align-items:center;gap:10px">
+                    <Icon Name="hard-drive" Style="color:var(--brand);width:20px;height:20px" />
+                    <h2 style="margin:0;font-size:1.15rem">Storage &amp; Table Analytics: <b>@Database.Name</b></h2>
+                    <span class="badge @DatabaseEngineInfo.GetBadgeClass(Database.Engine)">@DatabaseEngineInfo.GetDisplayName(Database.Engine)</span>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" @onclick="OnClose" aria-label="Close">✕</button>
+            </div>
+
+            <div class="modal-body stack" style="gap:14px;padding:18px;max-height:76vh;overflow-y:auto">
+                @if (!string.IsNullOrEmpty(error))
+                {
+                    <div class="alert bad small">@error</div>
+                }
+
+                <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:10px">
+                    <div class="card" style="padding:12px;background:var(--bg-elev);border:1px solid var(--line);border-radius:8px">
+                        <div class="small faint">Total Table Footprint</div>
+                        <div style="font-size:1.2rem;font-weight:700;margin-top:2px">@FormatBytes(totalFootprint)</div>
+                        <div class="faint small" style="font-size:11px">@tables.Count table(s) · @totalRows.ToString("N0") est. rows</div>
+                    </div>
+                    <div class="card" style="padding:12px;background:var(--bg-elev);border:1px solid var(--line);border-radius:8px">
+                        <div class="small faint">Table Data Size</div>
+                        <div style="font-size:1.2rem;font-weight:700;margin-top:2px">@FormatBytes(totalData)</div>
+                        <div class="faint small" style="font-size:11px">@dataSharePct.ToString("F1")% of table footprint</div>
+                    </div>
+                    <div class="card" style="padding:12px;background:var(--bg-elev);border:1px solid var(--line);border-radius:8px">
+                        <div class="small faint">Total Indexes Size</div>
+                        <div style="font-size:1.2rem;font-weight:700;margin-top:2px">@FormatBytes(totalIdx)</div>
+                        <div class="faint small" style="font-size:11px">@idxSharePct.ToString("F1")% of table footprint (@tables.Sum(t => t.IndexCount) indexes)</div>
+                    </div>
+                    <div class="card" style="padding:12px;background:var(--bg-elev);border:1px solid var(--line);border-radius:8px">
+                        <div class="small faint">Largest Table</div>
+                        @{
+                            var largest = tables.OrderByDescending(t => t.TotalBytes).FirstOrDefault();
+                        }
+                        <div style="font-size:1.05rem;font-weight:700;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@(largest is null ? "-" : $"{largest.Schema}.{largest.TableName}")">
+                            @(largest is null ? "-" : $"{largest.Schema}.{largest.TableName}")
+                        </div>
+                        <div class="faint small" style="font-size:11px">@(largest is null ? "-" : FormatBytes(largest.TotalBytes))</div>
+                    </div>
+                </div>
+
+                <div class="row-inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+                    <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                        <button type="button" class="btn btn-sm @(presetFilter == "all" ? "btn-primary" : "")" @onclick='() => presetFilter = "all"'>All (@tables.Count)</button>
+                        <button type="button" class="btn btn-sm @(presetFilter == "large" ? "btn-primary" : "")" @onclick='() => presetFilter = "large"'>Large (&ge;100 MB)</button>
+                        <button type="button" class="btn btn-sm @(presetFilter == "idx_heavy" ? "btn-primary" : "")" @onclick='() => presetFilter = "idx_heavy"'>Index &gt; Data</button>
+                        <button type="button" class="btn btn-sm @(presetFilter == "archival" ? "btn-primary" : "")" @onclick='() => presetFilter = "archival"'>Archival Candidates</button>
+                    </div>
+                    <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                        <input type="search" placeholder="Filter schema or table..." @bind="search" @bind:event="oninput" style="width:190px;height:28px;font-size:12px" />
+                        <select @bind="sortBy" style="height:28px;font-size:12px;width:auto;padding:2px 8px">
+                            <option value="total">Sort: Total Size</option>
+                            <option value="data">Sort: Data Size</option>
+                            <option value="index">Sort: Index Size</option>
+                            <option value="rows">Sort: Row Count</option>
+                            <option value="unused">Sort: Unused / Dead</option>
+                        </select>
+                        <button type="button" class="btn btn-sm" @onclick="ExportCsvAsync" disabled="@(tables.Count == 0)">
+                            <Icon Name="download" /> Export CSV
+                        </button>
+                        <button type="button" class="btn btn-sm" @onclick="LoadStorageAsync" disabled="@loading">
+                            <Icon Name="refresh" /> @(loading ? "Loading..." : "Refresh")
+                        </button>
+                    </div>
+                </div>
+
+                @if (loading)
+                {
+                    <div class="stack" style="gap:8px;padding:12px">
+                        <div class="skeleton"></div>
+                        <div class="skeleton"></div>
+                        <div class="skeleton"></div>
+                    </div>
+                }
+                else if (filtered.Count == 0)
+                {
+                    <div class="empty" style="padding:24px">
+                        <Icon Name="table" />
+                        <div>No tables match the current filter.</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-wrap" style="max-height:430px;overflow:auto">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th style="width:26px"></th>
+                                    <th>Table</th>
+                                    <th class="num">Est. Rows</th>
+                                    <th class="num">Data Size</th>
+                                    <th class="num">Index Size</th>
+                                    <th class="num">Unused / Dead</th>
+                                    <th class="num">Total Size</th>
+                                    <th style="width:120px">Share</th>
+                                    <th>DBA Insights</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var t in filtered)
+                                {
+                                    var key = $"{t.Schema}.{t.TableName}";
+                                    var isExpanded = expandedTableKey == key;
+                                    var pctOfTotal = totalFootprint > 0 ? Math.Round(t.TotalBytes * 100.0 / totalFootprint, 1) : 0;
+                                    var dataBarPct = t.TotalBytes > 0 ? Math.Round(t.DataBytes * 100.0 / t.TotalBytes, 1) : 0;
+                                    var idxBarPct = t.TotalBytes > 0 ? Math.Round(t.IndexBytes * 100.0 / t.TotalBytes, 1) : 0;
+                                    <tr style="cursor:pointer" @onclick="() => ToggleExpandTableAsync(t)">
+                                        <td>
+                                            <Icon Name="@(isExpanded ? "chevron-down" : "chevron-right")" />
+                                        </td>
+                                        <td>
+                                            <b>@key</b>
+                                            <div class="faint small">@t.IndexCount index(es)</div>
+                                        </td>
+                                        <td class="num">@t.EstimatedRows.ToString("N0")</td>
+                                        <td class="num">@FormatBytes(t.DataBytes)</td>
+                                        <td class="num">@FormatBytes(t.IndexBytes)</td>
+                                        <td class="num small">
+                                            @if (t.DeadTuples.HasValue && t.DeadTuples.Value > 0)
+                                            {
+                                                <span title="Dead tuples awaiting VACUUM">@t.DeadTuples.Value.ToString("N0") dead</span>
+                                            }
+                                            else if (t.UnusedOrFreeBytes > 0)
+                                            {
+                                                <span>@FormatBytes(t.UnusedOrFreeBytes)</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="muted">-</span>
+                                            }
+                                        </td>
+                                        <td class="num"><b>@FormatBytes(t.TotalBytes)</b></td>
+                                        <td>
+                                            <div class="small faint" style="margin-bottom:2px">@pctOfTotal.ToString("F1")%</div>
+                                            <div class="storage-bar-track" title="Blue: Data (@dataBarPct%) · Amber: Indexes (@idxBarPct%)">
+                                                <span class="storage-bar-data" style="width:@(dataBarPct.ToString(CultureInfo.InvariantCulture))%"></span>
+                                                <span class="storage-bar-index" style="width:@(idxBarPct.ToString(CultureInfo.InvariantCulture))%"></span>
+                                            </div>
+                                        </td>
+                                        <td>
+                                            <div style="display:flex;gap:4px;flex-wrap:wrap">
+                                                @if (t.IndexBytes > t.DataBytes && t.IndexBytes > 1024 * 1024)
+                                                {
+                                                    <span class="badge warn" style="font-size:10px" title="Index storage exceeds data storage">High Index</span>
+                                                }
+                                                @if (t.TotalBytes >= 100L * 1024 * 1024 || t.EstimatedRows >= 1_000_000)
+                                                {
+                                                    <span class="badge brand" style="font-size:10px" title="Candidate for partitioning or archival review">Archival Review</span>
+                                                }
+                                                @if ((t.DeadTuples ?? 0) > 10_000 || (t.UnusedOrFreeBytes > 50L * 1024 * 1024 && t.UnusedOrFreeBytes > t.DataBytes / 2))
+                                                {
+                                                    <span class="badge bad" style="font-size:10px" title="Significant unused space or dead tuples">Bloat / Reclaim</span>
+                                                }
+                                                @if (t.EstimatedRows == 0 && t.TotalBytes < 64 * 1024)
+                                                {
+                                                    <span class="badge" style="font-size:10px">Empty</span>
+                                                }
+                                            </div>
+                                        </td>
+                                    </tr>
+                                    @if (isExpanded)
+                                    {
+                                        <tr>
+                                            <td colspan="9" style="background:var(--bg-sunken);padding:10px 18px">
+                                                @if (loadingTableKey == key)
+                                                {
+                                                    <div class="small faint">Loading index breakdown for @key...</div>
+                                                }
+                                                else if (indexCache.TryGetValue(key, out var tblIndexes) && tblIndexes.Count > 0)
+                                                {
+                                                    <div style="font-weight:600;font-size:12px;margin-bottom:6px">Indexes on @key (@tblIndexes.Count)</div>
+                                                    <table style="background:var(--bg-elev);border:1px solid var(--line);border-radius:6px">
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Index Name</th>
+                                                                <th>Type</th>
+                                                                <th>Key Columns</th>
+                                                                <th>Included</th>
+                                                                <th class="num">Size</th>
+                                                                <th class="num">Reads / Writes</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            @foreach (var ix in tblIndexes.OrderByDescending(i => i.SizeBytes))
+                                                            {
+                                                                var reads = (ix.UserSeeks ?? 0) + (ix.UserScans ?? 0);
+                                                                <tr>
+                                                                    <td>
+                                                                        <b>@ix.IndexName</b>
+                                                                        @if (ix.IsPrimaryKey) { <span class="badge brand" style="font-size:9px;margin-left:4px">PK</span> }
+                                                                        else if (ix.IsUnique) { <span class="badge ok" style="font-size:9px;margin-left:4px">UNIQUE</span> }
+                                                                    </td>
+                                                                    <td class="small faint">@ix.IndexType</td>
+                                                                    <td class="mono small">@ix.KeyColumns</td>
+                                                                    <td class="mono small faint">@(string.IsNullOrWhiteSpace(ix.IncludedColumns) ? "-" : ix.IncludedColumns)</td>
+                                                                    <td class="num small"><b>@(ix.SizeBytes > 0 ? FormatBytes(ix.SizeBytes) : "-")</b></td>
+                                                                    <td class="num small">
+                                                                        @if (ix.UserSeeks.HasValue || ix.UserScans.HasValue)
+                                                                        {
+                                                                            <span>@reads.ToString("N0")@(ix.UserUpdates.HasValue ? $" / {ix.UserUpdates.Value:N0}" : "")</span>
+                                                                            @if (reads == 0 && !ix.IsPrimaryKey && (ix.UserUpdates ?? 0) > 100)
+                                                                            {
+                                                                                <span class="badge warn" style="font-size:9px;margin-left:4px" title="Writes occurring with 0 recorded reads">Unused?</span>
+                                                                            }
+                                                                        }
+                                                                        else
+                                                                        {
+                                                                            <span class="muted">-</span>
+                                                                        }
+                                                                    </td>
+                                                                </tr>
+                                                            }
+                                                        </tbody>
+                                                    </table>
+                                                }
+                                                else
+                                                {
+                                                    <div class="small faint">No indexes reported for @key.</div>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+
+            <div class="modal-foot" style="display:flex;justify-content:space-between;align-items:center">
+                <span class="faint small">Click any table row to inspect individual index sizes and usage stats.</span>
+                <button type="button" class="btn btn-primary btn-sm" @onclick="OnClose">Close</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public ManagedDatabase? Database { get; set; }
+    [Parameter] public Actor Actor { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private List<TableStorageInfo> tables = [];
+    private readonly Dictionary<string, List<TableIndexInfo>> indexCache = new(StringComparer.OrdinalIgnoreCase);
+    private string? expandedTableKey;
+    private string? loadingTableKey;
+    private bool loading;
+    private string? error;
+    private string search = "";
+    private string sortBy = "total";
+    private string presetFilter = "all";
+    private Guid _lastDbId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Database is not null && Database.Id != _lastDbId)
+        {
+            _lastDbId = Database.Id;
+            expandedTableKey = null;
+            indexCache.Clear();
+            search = "";
+            presetFilter = "all";
+            await LoadStorageAsync();
+        }
+        else if (Database is null)
+        {
+            _lastDbId = Guid.Empty;
+        }
+    }
+
+    private IEnumerable<TableStorageInfo> FilteredTables
+    {
+        get
+        {
+            var q = tables.AsEnumerable();
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                q = q.Where(t => $"{t.Schema}.{t.TableName}".Contains(search, StringComparison.OrdinalIgnoreCase));
+            }
+            q = presetFilter switch
+            {
+                "large" => q.Where(t => t.TotalBytes >= 100L * 1024 * 1024),
+                "idx_heavy" => q.Where(t => t.IndexBytes > t.DataBytes && t.IndexBytes > 0),
+                "archival" => q.Where(t => t.TotalBytes >= 50L * 1024 * 1024 || t.EstimatedRows >= 100_000 || (t.DeadTuples ?? 0) > 10_000),
+                _ => q
+            };
+            return sortBy switch
+            {
+                "data" => q.OrderByDescending(t => t.DataBytes),
+                "index" => q.OrderByDescending(t => t.IndexBytes),
+                "rows" => q.OrderByDescending(t => t.EstimatedRows),
+                "unused" => q.OrderByDescending(t => t.UnusedOrFreeBytes + (t.DeadTuples ?? 0)),
+                _ => q.OrderByDescending(t => t.TotalBytes)
+            };
+        }
+    }
+
+    private async Task LoadStorageAsync()
+    {
+        if (Database is null) return;
+        loading = true;
+        error = null;
+        indexCache.Clear();
+        expandedTableKey = null;
+        try
+        {
+            var (_, list) = await Tools.GetTableStorageAsync(Actor, Database.Id);
+            tables = list;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            tables = [];
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+
+    private async Task ToggleExpandTableAsync(TableStorageInfo t)
+    {
+        if (Database is null) return;
+        var key = $"{t.Schema}.{t.TableName}";
+        if (expandedTableKey == key)
+        {
+            expandedTableKey = null;
+            return;
+        }
+
+        expandedTableKey = key;
+        if (indexCache.ContainsKey(key)) return;
+
+        loadingTableKey = key;
+        try
+        {
+            indexCache[key] = await Tools.GetTableIndexesForStorageAsync(Actor, Database.Id, t.Schema, t.TableName);
+        }
+        catch
+        {
+            indexCache[key] = [];
+        }
+        finally
+        {
+            loadingTableKey = null;
+        }
+    }
+
+    private async Task ExportCsvAsync()
+    {
+        if (Database is null || tables.Count == 0) return;
+        var sb = new StringBuilder();
+        sb.AppendLine("Schema,Table,EstimatedRows,DataBytes,IndexBytes,UnusedOrFreeBytes,TotalBytes,DeadTuples,IndexCount");
+        foreach (var t in FilteredTables)
+        {
+            sb.AppendLine($"\"{t.Schema}\",\"{t.TableName}\",{t.EstimatedRows},{t.DataBytes},{t.IndexBytes},{t.UnusedOrFreeBytes},{t.TotalBytes},{t.DeadTuples?.ToString(CultureInfo.InvariantCulture) ?? ""},{t.IndexCount}");
+        }
+        var safeName = string.Join("_", Database.Name.Split(Path.GetInvalidFileNameChars()));
+        await JS.InvokeVoidAsync("dbam.download", $"{safeName}-table-storage-{DateTime.Now:yyyyMMdd-HHmm}.csv", sb.ToString(), "text/csv;charset=utf-8");
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
+        if (bytes >= 1024L * 1024) return $"{bytes / (1024.0 * 1024.0):F2} MB";
+        if (bytes >= 1024L) return $"{bytes / 1024.0:F1} KB";
+        return $"{bytes} B";
+    }
+}

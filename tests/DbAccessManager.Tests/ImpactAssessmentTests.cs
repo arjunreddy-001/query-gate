@@ -454,4 +454,102 @@ public class ImpactAssessmentTests
         Assert.DoesNotContain(result.Items, i => i.StatementType is "UPDATE" or "DELETE" or "INSERT");
         Assert.Empty(result.Warnings);
     }
+
+    [Fact]
+    public async Task AssessImpactAsync_DropThenCreateProcedure_PreservesExecutionOrder()
+    {
+        await using var ctx = new ImpactTestContext();
+        var dbId = Guid.NewGuid();
+        await using (var db = await ctx.Factory.CreateDbContextAsync())
+        {
+            db.Users.Add(new ApplicationUser
+            {
+                Id = OperatorActor.UserId,
+                UserName = OperatorActor.UserName,
+                Email = OperatorActor.UserName,
+                IsActive = true
+            });
+            db.ManagedDatabases.Add(new ManagedDatabase
+            {
+                Id = dbId,
+                Name = "TestDb",
+                Engine = DatabaseEngine.SqlServer,
+                Environment = "Development",
+                IsActive = true,
+                EncryptedConnectionString = ctx.Crypto.Encrypt("Data Source=file:targetdb?mode=memory&cache=shared")
+            });
+            await db.SaveChangesAsync();
+        }
+
+        const string sql = """
+            DROP PROCEDURE IF EXISTS dbo.usp_RefreshUsers;
+            GO
+            CREATE PROCEDURE dbo.usp_RefreshUsers
+            AS
+            BEGIN
+                SELECT id, name FROM users;
+            END;
+            """;
+
+        var result = await ctx.Execution.AssessImpactAsync(OperatorActor, new ExecutionOptions
+        {
+            DatabaseId = dbId,
+            SqlText = sql
+        });
+
+        Assert.Null(result.Error);
+        Assert.True(result.HasImpact);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal("DROP PROCEDURE", result.Items[0].StatementType);
+        Assert.Equal("dbo.usp_RefreshUsers", result.Items[0].TargetObject);
+        Assert.Equal("danger", result.Items[0].Severity);
+        Assert.Equal("CREATE PROCEDURE", result.Items[1].StatementType);
+        Assert.Equal("dbo.usp_RefreshUsers", result.Items[1].TargetObject);
+        Assert.Equal("warn", result.Items[1].Severity);
+    }
+
+    [Fact]
+    public async Task AssessImpactAsync_InsertThenDropTable_PreservesExecutionOrder()
+    {
+        await using var ctx = new ImpactTestContext();
+        var dbId = Guid.NewGuid();
+        await using (var db = await ctx.Factory.CreateDbContextAsync())
+        {
+            db.Users.Add(new ApplicationUser
+            {
+                Id = OperatorActor.UserId,
+                UserName = OperatorActor.UserName,
+                Email = OperatorActor.UserName,
+                IsActive = true
+            });
+            db.ManagedDatabases.Add(new ManagedDatabase
+            {
+                Id = dbId,
+                Name = "TestDb",
+                Engine = DatabaseEngine.SqlServer,
+                Environment = "Development",
+                IsActive = true,
+                EncryptedConnectionString = ctx.Crypto.Encrypt("Data Source=file:targetdb?mode=memory&cache=shared")
+            });
+            await db.SaveChangesAsync();
+        }
+
+        const string sql = """
+            INSERT INTO users (id, name, email, active) VALUES (4, 'Dan', 'dan@test.com', 1);
+            DROP TABLE audit_records;
+            """;
+
+        var result = await ctx.Execution.AssessImpactAsync(OperatorActor, new ExecutionOptions
+        {
+            DatabaseId = dbId,
+            SqlText = sql
+        });
+
+        Assert.Null(result.Error);
+        Assert.True(result.HasImpact);
+        Assert.Equal(2, result.Items.Count);
+        Assert.Equal("INSERT", result.Items[0].StatementType);
+        Assert.Equal("DROP", result.Items[1].StatementType);
+        Assert.Equal("audit_records", result.Items[1].TargetObject);
+    }
 }

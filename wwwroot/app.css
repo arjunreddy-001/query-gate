@@ -937,59 +937,109 @@
 }
 .preview-ws-tabs {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-end;
+  gap: 3px;
   background: var(--bg-sunken);
   border-bottom: 1px solid var(--line);
-  padding: 4px 10px 0;
+  padding: 2px 8px 0;
+  min-height: 26px;
   overflow-x: auto;
+  scrollbar-width: none;
+}
+.preview-ws-tabs::-webkit-scrollbar {
+  display: none;
 }
 .preview-ws-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  background: var(--bg-elev);
-  border: 1px solid var(--line);
+  gap: 5px;
+  height: 23px;
+  padding: 2px 8px;
+  max-width: 160px;
+  background: transparent;
+  border: 1px solid transparent;
   border-bottom: none;
-  border-radius: 6px 6px 0 0;
-  font-size: 0.74rem;
+  border-radius: 5px 5px 0 0;
+  font-size: 0.7rem;
   font-weight: 600;
   color: var(--text-dim);
   cursor: pointer;
   font-family: inherit;
   user-select: none;
+  white-space: nowrap;
+}
+.preview-ws-tab:hover {
+  background: color-mix(in srgb, var(--bg-elev) 65%, transparent);
+  color: var(--text);
 }
 .preview-ws-tab svg {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+.preview-ws-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .preview-ws-tab.active {
   color: var(--brand);
   font-weight: 700;
   background: var(--bg);
+  border-color: var(--line);
+  box-shadow: inset 0 2px 0 var(--brand);
 }
 .preview-ws-tab-close {
-  display: grid;
+  display: inline-grid;
   place-items: center;
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
   cursor: pointer;
 }
 .preview-ws-tab-close:hover {
   background: var(--bg-sunken);
   color: var(--bad);
 }
+.preview-ws-tab-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  margin-bottom: 1px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.preview-ws-tab-new:hover {
+  background: var(--bg-elev);
+  color: var(--text);
+  border-color: var(--line);
+}
+.preview-ws-tab-new svg {
+  width: 10px;
+  height: 10px;
+}
 .preview-ws-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 6px 10px;
   background: var(--bg-elev);
   border-bottom: 1px solid var(--line);
-  gap: 10px;
+  gap: 8px;
   flex-wrap: nowrap;
   overflow-x: auto;
 }
@@ -4253,13 +4303,15 @@ html[data-nav="compact"]
     row-gap: 4px;
   }
   .ws-tab {
-    padding: 4px 10px;
-    font-size: 0.78rem;
-    gap: 6px;
-    border-radius: 8px 8px 0 0;
+    height: 23px;
+    padding: 2px 7px;
+    font-size: 0.74rem;
+    gap: 4px;
+    border-radius: 5px 5px 0 0;
   }
   .ws-tabs {
-    gap: 4px;
+    gap: 2px;
+    min-height: 25px;
   }
   .ws-bar {
     gap: 6px;
@@ -5442,40 +5494,100 @@ td.wrap {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  gap: 6px;
+  gap: 4px;
 }
 .ws-tabs {
   display: flex;
-  gap: 6px;
-  align-items: center;
+  gap: 3px;
+  align-items: flex-end;
+  padding: 2px 4px 0;
+  min-height: 27px;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
   overflow-x: auto;
 }
 .ws-tab {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: 10px 10px 0 0;
-  background: var(--bg-sunken);
-  border: 1px solid var(--line);
+  gap: 5px;
+  height: 24px;
+  padding: 2px 8px;
+  max-width: 170px;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  border: 1px solid transparent;
   border-bottom: 0;
   cursor: pointer;
   white-space: nowrap;
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: 0.78rem;
+  line-height: 1.2;
   color: var(--text-dim);
+  flex-shrink: 0;
+}
+.ws-tab:hover {
+  background: color-mix(in srgb, var(--bg-elev) 65%, transparent);
+  color: var(--text);
 }
 .ws-tab.active {
   background: var(--bg-elev);
   color: var(--text);
+  border-color: var(--line);
   box-shadow: inset 0 2px 0 var(--brand);
 }
-.ws-tab button {
+.ws-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.ws-tab button.ws-tab-close {
   background: none;
   border: 0;
   color: inherit;
   cursor: pointer;
-  opacity: 0.6;
+  opacity: 0.55;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.ws-tab button.ws-tab-close:hover {
+  opacity: 1;
+  background: var(--bg-sunken);
+  color: var(--bad);
+}
+.ws-tab-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  margin-bottom: 1px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ws-tab-new:hover {
+  background: var(--bg-elev);
+  color: var(--text);
+  border-color: var(--line);
+}
+.ws-tab-new svg {
+  width: 11px;
+  height: 11px;
 }
 .ws-tab-file {
   opacity: 0.75;
@@ -8443,8 +8555,8 @@ html[data-os="mac"] .kbd-other {
     height: 34px;
   }
   .ws-tab {
-    min-height: 38px;
-    padding: 8px 14px;
+    min-height: 28px;
+    padding: 4px 10px;
   }
   .btn {
     min-height: 34px;
@@ -9120,4 +9232,84 @@ a.insight-list-row:hover {
   color: var(--text);
   font-size: 0.85em;
   font-weight: 600;
+}
+
+/* ==========================================================================
+   Results Grid Cell Quick-Copy & Hover Actions
+   ========================================================================== */
+.results td.cell-val {
+  position: relative;
+  user-select: text;
+  cursor: default;
+}
+.results td.cell-val .cell-text {
+  display: inline;
+}
+.results td.cell-val .cell-hover-actions {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  transform: translateY(-50%);
+  display: none;
+  align-items: center;
+  gap: 2px;
+  padding-left: 12px;
+  background: linear-gradient(90deg, transparent 0%, var(--bg-elev) 28%);
+}
+.results td.cell-val:hover .cell-hover-actions,
+.results td.cell-val:focus-within .cell-hover-actions {
+  display: inline-flex;
+}
+.cell-action-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-elev);
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+.cell-action-btn:hover {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+.cell-action-btn.copied {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, var(--bg-elev));
+}
+.cell-action-btn svg {
+  width: 11px;
+  height: 11px;
+}
+.results td.cell-copied-flash {
+  background: color-mix(in srgb, var(--ok) 16%, transparent) !important;
+  transition: background 0.25s ease;
+}
+
+/* ==========================================================================
+   Database Storage Breakdown Bars
+   ========================================================================== */
+.storage-bar-track {
+  display: flex;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+}
+.storage-bar-data {
+  background: var(--brand);
+  height: 100%;
+}
+.storage-bar-index {
+  background: var(--warn, #d97706);
+  height: 100%;
 }

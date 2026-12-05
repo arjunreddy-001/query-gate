@@ -371,7 +371,15 @@ public sealed class AccessConfigurationService(
                 return OpResult.Fail("End time must be after start time.");
 
             await using var db = await factory.CreateDbContextAsync();
-            var targetDb = await db.ManagedDatabases.FindAsync(databaseId);
+            // The ambient tenant can be lost in Blazor event handlers, which would stamp the grant
+            // into the wrong workspace and hide it from the user. Pin the actor's workspace.
+            if (actor?.TenantId is Guid actorTenantId && actorTenantId != Guid.Empty && db.CurrentTenantId != actorTenantId)
+            {
+                var tc = new TenantContext();
+                tc.SetTenant(actorTenantId, db.Tenant?.Slug ?? "", db.Tenant?.Name ?? "");
+                db.Tenant = tc;
+            }
+            var targetDb = await db.ManagedDatabases.FirstOrDefaultAsync(d => d.Id == databaseId);
             if (targetDb is null) return OpResult.Fail("Target database was not found.");
 
             var startsAt = starts.HasValue ? new DateTimeOffset(starts.Value, TimeZoneInfo.Local.GetUtcOffset(starts.Value)) : (DateTimeOffset?)null;
@@ -432,6 +440,7 @@ public sealed class AccessConfigurationService(
                         var (pSchema, pObj) = ObjectScope.Parse(s);
                         var newGrant = new PermissionGrant
                         {
+                            TenantId = targetDb.TenantId,
                             DatabaseId = databaseId,
                             RoleId = cleanRoleId,
                             UserId = cleanUserId,

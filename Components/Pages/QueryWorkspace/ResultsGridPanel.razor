@@ -164,11 +164,42 @@
                         <Virtualize Items="rowsToDisplay" Context="entry" ItemSize="26" OverscanCount="12" SpacerElement="tr">
                             <tr @key="entry.RowNumber">
                                 <td class="num faint">@entry.RowNumber</td>
-                                @foreach (var v in entry.Values)
+                                @for (var vc = 0; vc < entry.Values.Length; vc++)
                                 {
-                                    <td @ondblclick="() => OnOpenCellInspector.InvokeAsync(v)" title="Double-click to inspect cell content" style="cursor:pointer">
-                                        @if (v is null) { <span class="null">NULL</span> } else { @Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) }
-                                    </td>
+                                    var v = entry.Values[vc];
+                                    var cellKey = $"{entry.RowNumber}:{vc}";
+                                    var isCopied = _copiedCellKey == cellKey;
+                                    if (v is null)
+                                    {
+                                        <td @key="vc"><span class="null">NULL</span></td>
+                                    }
+                                    else
+                                    {
+                                        var cellText = Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                                        var openOverlayOnDblClick = ShouldInspectInOverlay(cellText);
+                                        <td @key="vc"
+                                            class="cell-val @(isCopied ? "cell-copied-flash" : "")"
+                                            @ondblclick="() => HandleCellDoubleClick(v, cellText, cellKey)"
+                                            title="@(openOverlayOnDblClick ? "Double-click to inspect formatted value · Hover for quick copy" : "Double-click or click copy icon to copy · Click expand to inspect")">
+                                            <span class="cell-text">@cellText</span>
+                                            <span class="cell-hover-actions" @onclick:stopPropagation @ondblclick:stopPropagation>
+                                                <button type="button"
+                                                        class="cell-action-btn @(isCopied ? "copied" : "")"
+                                                        title="@(isCopied ? "Copied!" : "Copy value")"
+                                                        aria-label="Copy cell value"
+                                                        @onclick="() => TriggerQuickCopy(v, cellKey)">
+                                                    <Icon Name="@(isCopied ? "check" : "copy")" />
+                                                </button>
+                                                <button type="button"
+                                                        class="cell-action-btn"
+                                                        title="Open in Cell Inspector"
+                                                        aria-label="Inspect cell value"
+                                                        @onclick="() => OnOpenCellInspector.InvokeAsync(v)">
+                                                    <Icon Name="maximize" />
+                                                </button>
+                                            </span>
+                                        </td>
+                                    }
                                 }
                             </tr>
                         </Virtualize>
@@ -253,7 +284,8 @@
                                     </div>
                                     <div class="row-inline" style="gap:6px">
                                         <button class="btn btn-sm" type="button" @onclick="() => OnCopyMissingIndex.InvokeAsync(mi.CreateIndexStatement)"><Icon Name="copy" />Copy Index Script</button>
-                                        <button class="btn btn-sm btn-primary" type="button" @onclick="() => OnInsertMissingIndexToEditor.InvokeAsync(mi.CreateIndexStatement)"><Icon Name="code" />Add to Editor</button>
+                                        <button class="btn btn-sm" type="button" @onclick="() => OnInsertMissingIndexToEditor.InvokeAsync(mi.CreateIndexStatement)"><Icon Name="code" />Add to Editor</button>
+                                        <button class="btn btn-sm btn-primary" type="button" @onclick="() => OnExecuteMissingIndex.InvokeAsync(mi.CreateIndexStatement)"><Icon Name="play" />Create Index</button>
                                     </div>
                                 </div>
                                 <pre class="mono small" style="margin:0;padding:8px;background:var(--bg-elev);border-radius:4px;overflow-x:auto"><code>@mi.CreateIndexStatement</code></pre>
@@ -469,6 +501,8 @@
     [Parameter] public EventCallback OnCopyPlanXml { get; set; }
     [Parameter] public EventCallback<string> OnCopyMissingIndex { get; set; }
     [Parameter] public EventCallback<string> OnInsertMissingIndexToEditor { get; set; }
+    [Parameter] public EventCallback<string> OnExecuteMissingIndex { get; set; }
+    [Parameter] public EventCallback<object?> OnCopyCell { get; set; }
     [Parameter] public EventCallback<object?> OnOpenCellInspector { get; set; }
     [Parameter] public EventCallback OnRefreshChart { get; set; }
     [Parameter] public Func<string, string> OutcomeClass { get; set; } = _ => "";
@@ -480,6 +514,51 @@
 
     private string planViewMode = "tree";
     private int? selectedPlanNodeId;
+    private string? _copiedCellKey;
+    private CancellationTokenSource? _copyFlashCts;
+
+    private static bool ShouldInspectInOverlay(string text)
+    {
+        if (text.Length > 80 || text.Contains('\n') || text.Contains('\r')) return true;
+        var trimmed = text.Trim();
+        if (trimmed.Length < 2) return false;
+        return (trimmed.StartsWith('{') && trimmed.EndsWith('}')) ||
+               (trimmed.StartsWith('[') && trimmed.EndsWith(']')) ||
+               (trimmed.StartsWith('<') && trimmed.EndsWith('>'));
+    }
+
+    private async Task HandleCellDoubleClick(object? value, string cellText, string cellKey)
+    {
+        if (ShouldInspectInOverlay(cellText))
+        {
+            await OnOpenCellInspector.InvokeAsync(value);
+        }
+        else
+        {
+            await TriggerQuickCopy(value, cellKey);
+        }
+    }
+
+    private async Task TriggerQuickCopy(object? value, string cellKey)
+    {
+        await OnCopyCell.InvokeAsync(value);
+        _copiedCellKey = cellKey;
+        _copyFlashCts?.Cancel();
+        _copyFlashCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _copyFlashCts = cts;
+        StateHasChanged();
+        try
+        {
+            await Task.Delay(1200, cts.Token);
+            if (_copiedCellKey == cellKey)
+            {
+                _copiedCellKey = null;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
 
     private ResultSetDto? _cachedRowsSource;
     private string _cachedRowsFilter = "";
@@ -619,5 +698,7 @@
     {
         _debounceCts?.Cancel();
         _debounceCts?.Dispose();
+        _copyFlashCts?.Cancel();
+        _copyFlashCts?.Dispose();
     }
 }

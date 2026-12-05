@@ -168,6 +168,7 @@ builder.Services.AddAuthorization(options => options.AddPolicy("AuditAccess", po
     policy.RequireAuthenticatedUser().AddRequirements(new AuditRequirement())));
 builder.Services.AddSingleton<ExecutionService>();
 builder.Services.AddSingleton<MetadataService>();
+builder.Services.AddSingleton<DatabaseToolsService>();
 builder.Services.AddSingleton<WebhookService>();
 builder.Services.AddSingleton<NotificationService>();
 builder.Services.AddSingleton<DatabaseProviderFactory>();

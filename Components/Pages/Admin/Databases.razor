@@ -180,6 +180,12 @@ else
                                         <button class="btn btn-sm btn-ghost" @onclick="() => OpenDiagnostics(d, res)" title="View live database telemetry, connections, storage and performance metrics">
                                             <Icon Name="activity" /> Health
                                         </button>
+                                        @if (d.IsActive)
+                                        {
+                                            <button class="btn btn-sm btn-ghost" @onclick="() => storageDb = d" title="Inspect per-table and index sizes for archival and DBA capacity planning">
+                                                <Icon Name="hard-drive" /> Storage
+                                            </button>
+                                        }
                                         @if (canManage)
                                         {
                                             <button class="btn btn-sm btn-ghost" @onclick="() => OpenObjectRules(d)" title="Configure database and role level object rules">
@@ -724,6 +730,12 @@ else
                     }
                 </div>
                 <div style="display:flex;gap:8px">
+                    @if (diagnosticDb.IsActive)
+                    {
+                        <button type="button" class="btn" @onclick="() => { var dbForStorage = diagnosticDb; CloseDiagnostics(); storageDb = dbForStorage; }">
+                            <Icon Name="hard-drive" /> Table &amp; Index Sizes
+                        </button>
+                    }
                     <button type="button" class="btn" disabled="@checkingIds.Contains(diagnosticDb.Id)" @onclick="() => RecheckFromDiagnostics(diagnosticDb.Id)">
                         <Icon Name="refresh" /> Re-check connection
                     </button>
@@ -733,6 +745,8 @@ else
         </div>
     </div>
 }
+
+<DatabaseStorageModal Database="@storageDb" Actor="Me" OnClose="() => storageDb = null" />
 
 @code {
     private List<ManagedDatabase> list = [];
@@ -745,6 +759,7 @@ else
 
     private ManagedDatabase? diagnosticDb;
     private HealthResult? diagnosticResult;
+    private ManagedDatabase? storageDb;
 
     private Guid? editId;
     private string name = "", env = "Development", description = "", connection = "";

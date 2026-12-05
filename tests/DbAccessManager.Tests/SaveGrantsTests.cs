@@ -202,4 +202,40 @@ public class SaveGrantsTests
         Assert.Equal("2", result.Value);
         Assert.Equal(2, (await permissions.GetAccessibleDatabasesAsync("user-x")).Count);
     }
+
+    private sealed class SwitchableTenantFactory(DbContextOptions<ApplicationDbContext> options) : IDbContextFactory<ApplicationDbContext>
+    {
+        public ITenantContext Current { get; set; } = default!;
+        public ApplicationDbContext CreateDbContext() => new(options, Current);
+    }
+
+    [Fact]
+    public async Task GrantUserAccess_UsesActorWorkspace_WhenAmbientTenantIsLost()
+    {
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseInMemoryDatabase("GrantTenant_" + Guid.NewGuid()).Options;
+        var workspace = new TenantContext();
+        workspace.SetTenant(Guid.NewGuid(), "acme", "Acme");
+        var ambient = new TenantContext();
+        ambient.SetTenant(Guid.NewGuid(), "default", "Default");
+        var factory = new SwitchableTenantFactory(options) { Current = workspace };
+        var cache = new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions());
+        var permissions = new PermissionService(factory, cache);
+        var audit = new AuditService(factory, Microsoft.Extensions.Logging.Abstractions.NullLogger<AuditService>.Instance);
+        var svc = new AccessConfigurationService(factory, null!, audit, permissionService: permissions, cache: cache);
+
+        var dbId = Guid.NewGuid();
+        await using (var db = factory.CreateDbContext())
+        {
+            db.ManagedDatabases.Add(new ManagedDatabase { Id = dbId, Name = "crm", Environment = "Dev", EncryptedConnectionString = "x" });
+            await db.SaveChangesAsync();
+        }
+
+        factory.Current = ambient;
+        var actor = new Actor("admin", "admin", "127.0.0.1", "TestAgent", workspace.TenantId);
+        var result = await svc.GrantUserAccessAsync(actor, "user-x", [dbId], ["SELECT"]);
+        Assert.True(result.Ok, result.Error);
+
+        factory.Current = workspace;
+        Assert.Single(await permissions.GetAccessibleDatabasesAsync("user-x"));
+    }
 }

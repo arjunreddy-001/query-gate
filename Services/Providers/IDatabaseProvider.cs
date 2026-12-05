@@ -16,4 +16,16 @@ public interface IDatabaseProvider
     (string Outcome, string ErrorMessage, int? ErrorLine) TranslateException(Exception ex, int timeoutSeconds);
     void RegisterMessageListener(DbConnection connection, Action<string> onMessage);
     string FormatParameterName(string cleanName) => "@" + cleanName;
+
+    Task<List<TableIndexInfo>> GetIndexesAsync(string connectionString, string? schema = null, string? tableName = null, CancellationToken ct = default)
+        => Task.FromResult<List<TableIndexInfo>>([]);
+
+    Task<List<MissingIndexRecommendation>> FindMissingIndexesAsync(string connectionString, string? schema = null, string? tableName = null, CancellationToken ct = default)
+        => Task.FromResult<List<MissingIndexRecommendation>>([]);
+
+    Task<List<TableStorageInfo>> GetTableStorageAsync(string connectionString, CancellationToken ct = default)
+        => Task.FromResult<List<TableStorageInfo>>([]);
+
+    Task<string?> GetGuardedObjectScriptAsync(string connectionString, string schema, string objectName, string objectType, ScriptMode mode, string? columnName = null, CancellationToken ct = default)
+        => Task.FromResult<string?>(null);
 }

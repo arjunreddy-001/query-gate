@@ -11,6 +11,7 @@
 @inject IdentityRedirectManager RedirectManager
 @inject OidcService Oidc
 @inject SettingsService Settings
+@inject IDbContextFactory<ApplicationDbContext> DbFactory
 
 <PageTitle>Sign in · Query Gate</PageTitle>
 
@@ -216,6 +217,17 @@
             if (!string.IsNullOrWhiteSpace(pref))
             {
                 return $"/t/{pref}/dashboard";
+            }
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var slugs = await (from m in db.UserTenantMemberships.IgnoreQueryFilters().AsNoTracking()
+                               join t in db.Tenants.IgnoreQueryFilters().AsNoTracking() on m.TenantId equals t.Id
+                               where m.UserId == appUser.Id && t.IsActive
+                               orderby m.JoinedAt
+                               select t.Slug).ToListAsync();
+            if (slugs.Count > 0 && !slugs.Contains("default", StringComparer.OrdinalIgnoreCase))
+            {
+                return $"/t/{slugs[0]}/dashboard";
             }
         }
         return "/t/default/dashboard";

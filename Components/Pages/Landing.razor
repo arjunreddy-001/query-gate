@@ -404,32 +404,12 @@
                             </div>
                         </aside>
 
-                        <!-- Right Area: Tab Bar, Toolbar, Code Editor, Results Card -->
+                        <!-- Right Area: Action Toolbar, Compact Tab Bar, Code Editor, Results Card -->
                         <div class="preview-ws-main">
-                            <!-- Tab Bar -->
-                            <div class="preview-ws-tabs">
-                                <button type="button" class="icon-btn sm" style="padding: 2px 5px; margin-bottom: 2px;" title="Toggle panel"><Icon Name="list" /></button>
-                                <div class="preview-ws-tab @(wsActiveTab == "orders" ? "active" : "")" @onclick='() => SwitchWsTab("orders")'>
-                                    <Icon Name="code" />
-                                    <span>orders_report.sql</span>
-                                    <span class="preview-ws-tab-close">×</span>
-                                </div>
-                                <div class="preview-ws-tab @(wsActiveTab == "customers" ? "active" : "")" @onclick='() => SwitchWsTab("customers")'>
-                                    <Icon Name="code" />
-                                    <span>customer_masking.sql</span>
-                                    <span class="preview-ws-tab-close">×</span>
-                                </div>
-                                <div class="preview-ws-tab @(wsActiveTab == "explain" ? "active" : "")" @onclick='() => SwitchWsTab("explain")'>
-                                    <Icon Name="code" />
-                                    <span>explain_joins.sql</span>
-                                    <span class="preview-ws-tab-close">×</span>
-                                </div>
-                                <span style="font-size: 0.75rem; color: var(--text-faint); padding: 0 6px; cursor: pointer;">+ New</span>
-                            </div>
-
                             <!-- Action Toolbar -->
                             <div class="preview-ws-bar">
                                 <div class="preview-ws-bar-left">
+                                    <button type="button" class="icon-btn sm" style="padding: 2px 5px;" title="Toggle panel"><Icon Name="list" /></button>
                                     <button type="button" class="preview-db-btn" title="Current Database">
                                         <Icon Name="db" />
                                         <span>prod-postgres</span>
@@ -459,6 +439,26 @@
                                         <span>30s</span>
                                     </div>
                                 </div>
+                            </div>
+
+                            <!-- Compact Tab Bar -->
+                            <div class="preview-ws-tabs">
+                                <div class="preview-ws-tab @(wsActiveTab == "orders" ? "active" : "")" @onclick='() => SwitchWsTab("orders")'>
+                                    <Icon Name="code" />
+                                    <span class="preview-ws-tab-label">orders_report.sql</span>
+                                    <span class="preview-ws-tab-close">×</span>
+                                </div>
+                                <div class="preview-ws-tab @(wsActiveTab == "customers" ? "active" : "")" @onclick='() => SwitchWsTab("customers")'>
+                                    <Icon Name="code" />
+                                    <span class="preview-ws-tab-label">customer_masking.sql</span>
+                                    <span class="preview-ws-tab-close">×</span>
+                                </div>
+                                <div class="preview-ws-tab @(wsActiveTab == "explain" ? "active" : "")" @onclick='() => SwitchWsTab("explain")'>
+                                    <Icon Name="code" />
+                                    <span class="preview-ws-tab-label">explain_joins.sql</span>
+                                    <span class="preview-ws-tab-close">×</span>
+                                </div>
+                                <button type="button" class="preview-ws-tab-new" title="New query tab"><Icon Name="plus" /><span>New</span></button>
                             </div>
 
                             <!-- Editor Area -->
