@@ -30,6 +30,7 @@ public class ApplicationDbContext(
     public DbSet<RequestStatusHistory> RequestStatusHistory => Set<RequestStatusHistory>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<SettingEntry> Settings => Set<SettingEntry>();
+    public DbSet<EmailTemplate> EmailTemplates => Set<EmailTemplate>();
     public DbSet<DatabaseEnvironment> DatabaseEnvironments => Set<DatabaseEnvironment>();
     public DbSet<EnvironmentDefaultGrant> EnvironmentDefaultGrants => Set<EnvironmentDefaultGrant>();
     public DbSet<DatabaseRoleScopeRule> DatabaseRoleScopeRules => Set<DatabaseRoleScopeRule>();
@@ -276,6 +277,26 @@ public class ApplicationDbContext(
             entity.Property(s => s.Key).HasMaxLength(100);
             entity.Property(s => s.Value).HasMaxLength(2000);
             entity.HasQueryFilter(e => e.TenantId == FilterTenantId);
+        });
+
+        builder.Entity<EmailTemplate>(entity =>
+        {
+            entity.HasKey(t => t.Id);
+            entity.HasIndex(t => t.TemplateKey).IsUnique();
+            entity.Property(t => t.TemplateKey).HasMaxLength(64).IsRequired();
+            entity.Property(t => t.Category).HasMaxLength(32).IsRequired();
+            entity.Property(t => t.DisplayName).HasMaxLength(128).IsRequired();
+            entity.Property(t => t.Description).HasMaxLength(512).IsRequired();
+            entity.Property(t => t.SubjectTemplate).HasMaxLength(300).IsRequired();
+            entity.Property(t => t.PreheaderTemplate).HasMaxLength(300);
+            entity.Property(t => t.BadgeText).HasMaxLength(64);
+            entity.Property(t => t.BadgeTone).HasMaxLength(16).IsRequired();
+            entity.Property(t => t.HeadlineTemplate).HasMaxLength(300).IsRequired();
+            entity.Property(t => t.BodyTemplate).IsRequired();
+            entity.Property(t => t.CtaLabel).HasMaxLength(80);
+            entity.Property(t => t.CtaUrlTemplate).HasMaxLength(300);
+            entity.Property(t => t.FooterNote).HasMaxLength(500);
+            entity.Property(t => t.UpdatedBy).HasMaxLength(256);
         });
     }
 }

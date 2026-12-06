@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using DbAccessManager.Services.Providers;
 using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Identity;
@@ -20,7 +21,8 @@ public sealed class DatabaseAdminService(
     DatabaseProviderFactory providers,
     IDatabaseCache? databaseCache = null,
     PermissionService? permissions = null,
-    IConfiguration? configuration = null)
+    IConfiguration? configuration = null,
+    NotificationService? notifications = null)
 {
     public async Task<(bool Ok, string Message)> TestAsync(string connectionString, DatabaseEngine engine = DatabaseEngine.SqlServer)
     {
@@ -114,6 +116,46 @@ public sealed class DatabaseAdminService(
             databaseCache?.Invalidate(entity.Id);
             permissions?.Invalidate(databaseId: entity.Id);
             await audit.TryWriteAsync(actor, "DatabaseAdmin", "Register", "Success", $"{name} ({environment}) [{engine}]", entity.Id, name);
+
+            if (notifications is not null && db.CurrentTenantId.HasValue && db.CurrentTenantId.Value != Guid.Empty)
+            {
+                var tenant = await db.Tenants.IgnoreQueryFilters().AsNoTracking()
+                    .FirstOrDefaultAsync(t => t.Id == db.CurrentTenantId.Value);
+                if (tenant?.MaxDatabases is int maxDbs && maxDbs > 0)
+                {
+                    var dbCount = await db.ManagedDatabases.CountAsync();
+                    if (dbCount >= Math.Max(1, (int)Math.Ceiling(maxDbs * 0.9)))
+                    {
+                        var pct = (int)Math.Round(dbCount * 100.0 / maxDbs);
+                        var eventTitle = dbCount >= maxDbs ? $"Database Quota Reached ({dbCount} / {maxDbs})" : $"Database Quota Warning ({pct}%)";
+                        var quotaTokens = new Dictionary<string, string>
+                        {
+                            ["WorkspaceName"] = tenant.Name,
+                            ["WorkspaceSlug"] = tenant.Slug,
+                            ["EventTitle"] = eventTitle,
+                            ["EventSummary"] = $"Workspace '{tenant.Name}' has {dbCount} of {maxDbs} databases registered ({pct}%).",
+                            ["ActorEmail"] = actor.UserName,
+                            ["ActionUrl"] = "/admin/databases"
+                        };
+                        await notifications.NotifyRoleTemplatedAsync(
+                            Roles.Admin,
+                            eventTitle,
+                            quotaTokens["EventSummary"],
+                            EmailTemplateKeys.WorkspaceLifecycleAlert,
+                            quotaTokens,
+                            "/admin/databases",
+                            explicitTenantId: tenant.Id,
+                            broadcastWebhook: false,
+                            cooldownKey: $"quota:dbs:{tenant.Id}:{dbCount >= maxDbs}",
+                            cooldown: TimeSpan.FromHours(6));
+                        if (!string.IsNullOrWhiteSpace(tenant.ContactEmail))
+                        {
+                            _ = notifications.SendTemplateEmailAsync(tenant.ContactEmail, EmailTemplateKeys.WorkspaceLifecycleAlert, quotaTokens);
+                        }
+                    }
+                }
+            }
+
             return OpResult.Success();
         });
     }
@@ -736,14 +778,26 @@ public sealed class MaintenanceWorker(
             {
                 var soon = await db.PermissionGrants.AsNoTracking()
                     .Where(g => g.UserId != null && g.EndsAt != null && g.EndsAt > now && g.EndsAt <= reminderWindow && g.ReminderSentAt == null)
-                    .Select(g => new { g.Id, UserId = g.UserId!, EndsAt = g.EndsAt!.Value })
+                    .Select(g => new { g.Id, g.TenantId, UserId = g.UserId!, EndsAt = g.EndsAt!.Value })
                     .ToListAsync(ct);
 
                 if (soon.Count > 0)
                 {
-                    foreach (var group in soon.GroupBy(g => g.UserId))
+                    foreach (var group in soon.GroupBy(g => new { g.UserId, g.TenantId }))
                     {
-                        await notifications.NotifyAsync(group.Key, "Access expiring soon", $"{group.Count()} permission(s) expire by {group.Min(x => x.EndsAt):u}. Request an extension if needed.", "/access");
+                        var earliest = group.Min(x => x.EndsAt);
+                        await notifications.NotifyTemplatedAsync(
+                            group.Key.UserId,
+                            "Access expiring soon",
+                            $"{group.Count()} permission(s) expire by {earliest:u}. Request an extension if needed.",
+                            EmailTemplateKeys.AccessExpiringSoon,
+                            new Dictionary<string, string>
+                            {
+                                ["GrantCount"] = group.Count().ToString(),
+                                ["EarliestExpiry"] = earliest.ToString("yyyy-MM-dd HH:mm:ss'Z'")
+                            },
+                            "/access",
+                            explicitTenantId: group.Key.TenantId);
                     }
                     var soonIds = soon.Select(s => s.Id).ToList();
                     await db.PermissionGrants.Where(g => soonIds.Contains(g.Id))
@@ -758,9 +812,42 @@ public sealed class MaintenanceWorker(
                     await audit.TryWriteAsync(null, "System", "PurgeExpiredGrants", "Success", $"{purgedCount} grants removed");
                 }
 
-                await db.AccessRequests
+                var staleRequests = await db.AccessRequests.IgnoreQueryFilters().AsNoTracking()
                     .Where(r => r.Status == RequestStatus.Pending && r.CreatedAt < now.AddDays(-14))
-                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, RequestStatus.Expired), ct);
+                    .Select(r => new { r.Id, r.TenantId, r.RequesterId, r.DatabaseId, r.Permissions, r.Schema, r.ObjectName, r.CreatedAt })
+                    .ToListAsync(ct);
+
+                if (staleRequests.Count > 0)
+                {
+                    var staleIds = staleRequests.Select(s => s.Id).ToList();
+                    await db.AccessRequests.IgnoreQueryFilters()
+                        .Where(r => staleIds.Contains(r.Id))
+                        .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, RequestStatus.Expired), ct);
+
+                    var dbNames = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+                        .Where(d => staleRequests.Select(s => s.DatabaseId).Contains(d.Id))
+                        .ToDictionaryAsync(d => d.Id, d => d.Name, ct);
+
+                    foreach (var stale in staleRequests)
+                    {
+                        var dbName = dbNames.GetValueOrDefault(stale.DatabaseId, stale.DatabaseId.ToString());
+                        await notifications.NotifyTemplatedAsync(
+                            stale.RequesterId,
+                            "Access request expired",
+                            $"Your pending access request on {dbName} expired after 14 days without review.",
+                            EmailTemplateKeys.AccessRequestExpired,
+                            new Dictionary<string, string>
+                            {
+                                ["DatabaseName"] = dbName,
+                                ["Permissions"] = stale.Permissions,
+                                ["Scope"] = ObjectScope.Format(stale.Schema, stale.ObjectName),
+                                ["SubmittedAt"] = stale.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss'Z'")
+                            },
+                            "/access",
+                            broadcastWebhook: false,
+                            explicitTenantId: stale.TenantId);
+                    }
+                }
             }
             else
             {
@@ -768,9 +855,21 @@ public sealed class MaintenanceWorker(
                     .Where(g => g.UserId != null && g.EndsAt != null && g.ReminderSentAt == null)
                     .ToListAsync(ct);
                 var dueSoon = soon.Where(g => g.EndsAt > now && g.EndsAt <= reminderWindow).ToList();
-                foreach (var group in dueSoon.GroupBy(g => g.UserId!))
+                foreach (var group in dueSoon.GroupBy(g => new { UserId = g.UserId!, g.TenantId }))
                 {
-                    await notifications.NotifyAsync(group.Key, "Access expiring soon", $"{group.Count()} permission(s) expire by {group.Min(x => x.EndsAt):u}. Request an extension if needed.", "/access");
+                    var earliest = group.Min(x => x.EndsAt!.Value);
+                    await notifications.NotifyTemplatedAsync(
+                        group.Key.UserId,
+                        "Access expiring soon",
+                        $"{group.Count()} permission(s) expire by {earliest:u}. Request an extension if needed.",
+                        EmailTemplateKeys.AccessExpiringSoon,
+                        new Dictionary<string, string>
+                        {
+                            ["GrantCount"] = group.Count().ToString(),
+                            ["EarliestExpiry"] = earliest.ToString("yyyy-MM-dd HH:mm:ss'Z'")
+                        },
+                        "/access",
+                        explicitTenantId: group.Key.TenantId);
                     foreach (var grant in group) grant.ReminderSentAt = now;
                 }
 
@@ -782,12 +881,56 @@ public sealed class MaintenanceWorker(
                     await audit.TryWriteAsync(null, "System", "PurgeExpiredGrants", "Success", $"{expired.Count} grants removed");
                 }
 
-                var pending = await db.AccessRequests.Where(r => r.Status == RequestStatus.Pending).ToListAsync(ct);
-                foreach (var r in pending.Where(r => r.CreatedAt < now.AddDays(-14)))
+                var pending = await db.AccessRequests.IgnoreQueryFilters().Where(r => r.Status == RequestStatus.Pending).ToListAsync(ct);
+                var expiredReqs = pending.Where(r => r.CreatedAt < now.AddDays(-14)).ToList();
+                foreach (var r in expiredReqs)
                 {
                     r.Status = RequestStatus.Expired;
                 }
                 await db.SaveChangesAsync(ct);
+
+                foreach (var r in expiredReqs)
+                {
+                    var dbName = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
+                        .Where(d => d.Id == r.DatabaseId).Select(d => d.Name).FirstOrDefaultAsync(ct) ?? r.DatabaseId.ToString();
+                    await notifications.NotifyTemplatedAsync(
+                        r.RequesterId,
+                        "Access request expired",
+                        $"Your pending access request on {dbName} expired after 14 days without review.",
+                        EmailTemplateKeys.AccessRequestExpired,
+                        new Dictionary<string, string>
+                        {
+                            ["DatabaseName"] = dbName,
+                            ["Permissions"] = r.Permissions,
+                            ["Scope"] = r.TargetScope,
+                            ["SubmittedAt"] = r.CreatedAt.ToString("yyyy-MM-dd HH:mm:ss'Z'")
+                        },
+                        "/access",
+                        broadcastWebhook: false,
+                        explicitTenantId: r.TenantId);
+                }
+            }
+
+            // Account expiration reminders (throttled per user+expiry window)
+            var expiringUsers = await db.Users.AsNoTracking()
+                .Where(u => u.IsActive && u.ExpiresAt != null && u.ExpiresAt > now && u.ExpiresAt <= reminderWindow)
+                .Select(u => new { u.Id, u.ExpiresAt })
+                .ToListAsync(ct);
+            foreach (var u in expiringUsers)
+            {
+                await notifications.NotifyTemplatedAsync(
+                    u.Id,
+                    "Account expiring soon",
+                    $"Your Query Gate account expires on {u.ExpiresAt:u}. Contact an administrator if you need an extension.",
+                    EmailTemplateKeys.AccountExpiringSoon,
+                    new Dictionary<string, string>
+                    {
+                        ["ExpiresAt"] = u.ExpiresAt!.Value.ToString("yyyy-MM-dd HH:mm:ss'Z'")
+                    },
+                    "/Account/Login",
+                    broadcastWebhook: false,
+                    cooldownKey: $"acct-exp:{u.Id}:{u.ExpiresAt.Value.UtcDateTime:yyyyMMddHH}",
+                    cooldown: TimeSpan.FromHours(24));
             }
         }
 

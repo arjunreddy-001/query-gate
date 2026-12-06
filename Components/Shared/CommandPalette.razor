@@ -95,7 +95,8 @@
         string? Url = null,
         Action? Action = null,
         string? Badge = null,
-        string? BadgeClass = null);
+        string? BadgeClass = null,
+        bool ForceLoad = false);
 
     private List<PaletteItem> filteredItems
     {
@@ -171,6 +172,32 @@
         items.Add(new("Navigation", "Script Requests", "Submit and view SQL scripts for admin approval", "file", "/scripts"));
         items.Add(new("Navigation", "Notifications", "System alerts, approval status updates, and reminders", "bell", "/notifications"));
 
+        var canOpenWorkspaceHub = isSuperAdmin;
+        if (!canOpenWorkspaceHub && !string.IsNullOrEmpty(userId))
+        {
+            try
+            {
+                await using var db = await DbFactory.CreateDbContextAsync();
+                var activeTenantCount = await db.UserTenantMemberships
+                    .IgnoreQueryFilters()
+                    .AsNoTracking()
+                    .Where(m => m.UserId == userId)
+                    .Join(
+                        db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(t => t.IsActive),
+                        m => m.TenantId,
+                        t => t.Id,
+                        (m, t) => t.Id)
+                    .Distinct()
+                    .CountAsync();
+                canOpenWorkspaceHub = activeTenantCount > 1;
+            }
+            catch { }
+        }
+        if (canOpenWorkspaceHub)
+        {
+            items.Add(new("Navigation", "Workspace Hub", "Switch between workspaces or set your default workspace", "users", "/select-tenant", ForceLoad: true));
+        }
+
         if (isAdmin || isAuditor)
         {
             items.Add(new("Governance", "Workspace Insights", "Execution trends, denial hotspots, PII masking, and access hygiene", "bar-chart", "/admin/insights"));
@@ -194,7 +221,8 @@
             items.Add(new("Platform", "Platform Operators", "Add, promote, and revoke SuperAdmin operators", "shield", "/platform/operators"));
             items.Add(new("Platform", "Platform Health", "Cross-tenant database connectivity, usage, and error telemetry", "activity", "/platform/health"));
             items.Add(new("Platform", "Platform Audit Logs", "Platform-level workspace and operator audit trail", "list", "/platform/audit"));
-            items.Add(new("Platform", "Platform Settings", "Global maintenance mode and custom domain policies", "cog", "/platform/settings"));
+            items.Add(new("Platform", "Platform Email Templates", "Configure, preview, and test Query Gate email templates", "mail", "/platform/settings?tab=templates"));
+            items.Add(new("Platform", "Platform Settings", "Global maintenance mode, custom domain policies, Platform SMTP, and email templates", "cog", "/platform/settings"));
         }
 
         // Target Databases Group
@@ -270,7 +298,7 @@
         }
         else if (!string.IsNullOrEmpty(item.Url))
         {
-            Nav.NavigateTo(item.Url);
+            Nav.NavigateTo(item.Url, item.ForceLoad);
         }
     }
 

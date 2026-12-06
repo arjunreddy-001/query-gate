@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
@@ -36,6 +37,19 @@ public static class ApiEndpoints
             if (!await users.CheckPasswordAsync(user, body.Password ?? ""))
             {
                 await users.AccessFailedAsync(user);
+                var notifications = http.RequestServices.GetService<NotificationService>();
+                if (notifications is not null && await users.IsLockedOutAsync(user))
+                {
+                    var ip = http.Connection.RemoteIpAddress?.ToString() ?? "-";
+                    var lockTokens = new Dictionary<string, string>
+                    {
+                        ["TargetEmail"] = user.Email ?? body.Email ?? "",
+                        ["ClientIp"] = ip,
+                        ["Reason"] = "Repeated failed API login attempts triggered account lockout."
+                    };
+                    _ = notifications.NotifyTemplatedAsync(user.Id, "Account locked", "Your Query Gate account was locked after failed API login attempts.", EmailTemplateKeys.AccountLockoutAlert, lockTokens, "/Account/Login", broadcastWebhook: false, cooldownKey: $"lockout-user:{user.Id}", cooldown: TimeSpan.FromMinutes(15));
+                    _ = notifications.NotifyRoleTemplatedAsync(Roles.Admin, $"Account locked: {user.Email}", $"{user.Email} was locked out via API from {ip}.", EmailTemplateKeys.AccountLockoutAlert, lockTokens, "/admin/audit", exceptUserId: user.Id, broadcastWebhook: false, cooldownKey: $"lockout-admin:{user.Id}", cooldown: TimeSpan.FromMinutes(15));
+                }
                 await audit.TryWriteAsync(actor, "Auth", "ApiLogin", "Failed");
                 return Results.Problem("Invalid credentials.", statusCode: 401);
             }
@@ -76,6 +90,22 @@ public static class ApiEndpoints
             user.MustChangePassword = false;
             await users.UpdateAsync(user);
             await audit.TryWriteAsync(ActorOf(http), "Auth", "ChangePassword", "Success");
+            var notifications = http.RequestServices.GetService<NotificationService>();
+            if (notifications is not null)
+            {
+                _ = notifications.NotifyTemplatedAsync(
+                    user.Id,
+                    "Password changed",
+                    "Your Query Gate account password was changed via API.",
+                    EmailTemplateKeys.PasswordChanged,
+                    new Dictionary<string, string>
+                    {
+                        ["ChangeMethod"] = "REST API (/api/v1/auth/change-password)",
+                        ["ClientIp"] = http.Connection.RemoteIpAddress?.ToString() ?? "-"
+                    },
+                    "/Account/Manage",
+                    broadcastWebhook: false);
+            }
             return Results.NoContent();
         });
 

@@ -1,6 +1,7 @@
 @page "/Account/Login"
 
 @using System.ComponentModel.DataAnnotations
+@using DbAccessManager.Services.Email
 @using Microsoft.AspNetCore.Authentication
 @using Microsoft.AspNetCore.Identity
 
@@ -12,6 +13,7 @@
 @inject OidcService Oidc
 @inject SettingsService Settings
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
+@inject NotificationService Notifications
 
 <PageTitle>Sign in · Query Gate</PageTitle>
 
@@ -164,6 +166,7 @@
         else if (result.IsLockedOut)
         {
             await Audit.TryWriteAsync(actor, "Auth", "PasskeyLogin", "LockedOut");
+            await SendLockoutAlertsAsync(Input.Email, "Passkey sign-in lockout triggered.");
             RedirectManager.RedirectTo("Account/Lockout");
         }
         else
@@ -198,6 +201,7 @@
         else if (result.IsLockedOut)
         {
             await Audit.TryWriteAsync(ActorFor(Input.Email, user?.Id), "Auth", "Login", "LockedOut");
+            await SendLockoutAlertsAsync(Input.Email, "Repeated failed password attempts triggered a 15-minute lockout.");
             RedirectManager.RedirectTo("Account/Lockout");
         }
         else
@@ -205,6 +209,44 @@
             await Audit.TryWriteAsync(ActorFor(Input.Email, user?.Id), "Auth", "Login", "Failed");
             errorMessage = "Invalid login attempt.";
         }
+    }
+
+    private async Task SendLockoutAlertsAsync(string? email, string reason)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return;
+        var lockedUser = await UserManager.FindByEmailAsync(email.Trim());
+        if (lockedUser is null) return;
+
+        var ip = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "-";
+        var tokens = new Dictionary<string, string>
+        {
+            ["TargetEmail"] = lockedUser.Email ?? email.Trim(),
+            ["ClientIp"] = ip,
+            ["Reason"] = reason
+        };
+
+        await Notifications.NotifyTemplatedAsync(
+            lockedUser.Id,
+            "Account locked",
+            $"Your Query Gate account was locked: {reason}",
+            EmailTemplateKeys.AccountLockoutAlert,
+            tokens,
+            "/Account/Login",
+            broadcastWebhook: false,
+            cooldownKey: $"lockout-user:{lockedUser.Id}",
+            cooldown: TimeSpan.FromMinutes(15));
+
+        await Notifications.NotifyRoleTemplatedAsync(
+            Security.Roles.Admin,
+            $"Account locked: {lockedUser.Email}",
+            $"{lockedUser.Email} was locked out from {ip}.",
+            EmailTemplateKeys.AccountLockoutAlert,
+            tokens,
+            "/admin/audit",
+            exceptUserId: lockedUser.Id,
+            broadcastWebhook: false,
+            cooldownKey: $"lockout-admin:{lockedUser.Id}",
+            cooldown: TimeSpan.FromMinutes(15));
     }
 
     private async Task<string> ResolveLoginTargetAsync(ApplicationUser? appUser, string? returnUrl)

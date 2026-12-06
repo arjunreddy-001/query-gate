@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,7 +32,8 @@ public sealed partial class PlatformAdminService(
     ITenantLookupCache tenantCache,
     SettingsService settings,
     IUserStatusCache? userStatusCache = null,
-    PermissionService? permissions = null)
+    PermissionService? permissions = null,
+    NotificationService? notifications = null)
 {
     [GeneratedRegex("^[a-z0-9-]+$")]
     private static partial Regex SlugPattern();
@@ -134,6 +136,25 @@ public sealed partial class PlatformAdminService(
             "Success",
             $"{trimmedEmail} (mode={(generatedPassword is null ? "promoted" : "created")})");
 
+        if (generatedPassword is null && notifications is not null)
+        {
+            await notifications.NotifyTemplatedAsync(
+                user.Id,
+                "Promoted to SuperAdmin",
+                $"{actor.UserName} granted you platform SuperAdmin privileges.",
+                EmailTemplateKeys.WorkspaceMembershipChanged,
+                new Dictionary<string, string>
+                {
+                    ["WorkspaceName"] = "Platform",
+                    ["ActorEmail"] = actor.UserName,
+                    ["AssignedRole"] = Roles.SuperAdmin,
+                    ["ChangeSummary"] = "Promoted to Platform SuperAdmin"
+                },
+                "/platform/tenants",
+                broadcastWebhook: false,
+                explicitTenantId: WellKnownTenants.Platform);
+        }
+
         return OpResult.Success(generatedPassword);
     }
 
@@ -174,6 +195,24 @@ public sealed partial class PlatformAdminService(
         userStatusCache?.Invalidate(targetUserId);
         permissions?.Invalidate(userId: targetUserId);
         await audit.TryWriteAsync(PlatformActor(actor), "Platform", "RevokeSuperAdmin", "Success", target.Email ?? targetUserId);
+        if (notifications is not null)
+        {
+            await notifications.NotifyTemplatedAsync(
+                targetUserId,
+                "SuperAdmin role revoked",
+                $"{actor.UserName} revoked your platform SuperAdmin privileges.",
+                EmailTemplateKeys.AccountStatusChanged,
+                new Dictionary<string, string>
+                {
+                    ["WorkspaceName"] = "Platform",
+                    ["NewStatus"] = "SuperAdmin Revoked",
+                    ["ChangeDetails"] = "Your active sessions were invalidated. Existing workspace memberships remain intact.",
+                    ["ActorEmail"] = actor.UserName
+                },
+                "/Account/Login",
+                broadcastWebhook: false,
+                explicitTenantId: WellKnownTenants.Platform);
+        }
         return OpResult.Success();
     }
 
@@ -248,6 +287,22 @@ public sealed partial class PlatformAdminService(
             "Success",
             $"name={tenant.Name}; slug={tenant.Slug}; maxDb={maxDatabases?.ToString() ?? "unlimited"}; maxUsers={maxUsers?.ToString() ?? "unlimited"}");
 
+        if (notifications is not null && !string.IsNullOrWhiteSpace(tenant.ContactEmail))
+        {
+            _ = notifications.SendTemplateEmailAsync(
+                tenant.ContactEmail,
+                EmailTemplateKeys.WorkspaceLifecycleAlert,
+                new Dictionary<string, string>
+                {
+                    ["WorkspaceName"] = tenant.Name,
+                    ["WorkspaceSlug"] = tenant.Slug,
+                    ["EventTitle"] = "Workspace Created",
+                    ["EventSummary"] = $"Workspace '{tenant.Name}' (/t/{tenant.Slug}) was provisioned. {adminNote ?? ""}".Trim(),
+                    ["ActorEmail"] = actor.UserName,
+                    ["ActionUrl"] = $"/t/{tenant.Slug}/dashboard"
+                });
+        }
+
         return OpResult.Success(adminNote);
     }
 
@@ -302,6 +357,35 @@ public sealed partial class PlatformAdminService(
             existing.IsActive ? "EnableWorkspace" : "DisableWorkspace",
             "Success",
             $"slug={existing.Slug}");
+        if (notifications is not null)
+        {
+            var eventTitle = existing.IsActive ? "Workspace Enabled" : "Workspace Disabled";
+            var summary = existing.IsActive
+                ? $"Workspace '{existing.Name}' has been re-enabled and is accessible at /t/{existing.Slug}."
+                : $"Workspace '{existing.Name}' (/t/{existing.Slug}) has been disabled by a platform SuperAdmin.";
+            var tokens = new Dictionary<string, string>
+            {
+                ["WorkspaceName"] = existing.Name,
+                ["WorkspaceSlug"] = existing.Slug,
+                ["EventTitle"] = eventTitle,
+                ["EventSummary"] = summary,
+                ["ActorEmail"] = actor.UserName,
+                ["ActionUrl"] = $"/t/{existing.Slug}/dashboard"
+            };
+            await notifications.NotifyRoleTemplatedAsync(
+                Roles.Admin,
+                eventTitle,
+                summary,
+                EmailTemplateKeys.WorkspaceLifecycleAlert,
+                tokens,
+                $"/t/{existing.Slug}/dashboard",
+                explicitTenantId: existing.Id,
+                broadcastWebhook: false);
+            if (!string.IsNullOrWhiteSpace(existing.ContactEmail))
+            {
+                _ = notifications.SendTemplateEmailAsync(existing.ContactEmail, EmailTemplateKeys.WorkspaceLifecycleAlert, tokens);
+            }
+        }
         return OpResult.Success(existing.IsActive ? "enabled" : "disabled");
     }
 
@@ -521,6 +605,63 @@ public sealed partial class PlatformAdminService(
         userStatusCache?.Invalidate(user.Id);
         permissions?.Invalidate(userId: user.Id, tenantId: tenantId);
         await audit.TryWriteAsync(PlatformActor(actor), "Platform", "AssignWorkspaceMember", "Success", $"{trimmedEmail} -> {tenant.Slug} ({role})");
+
+        if (notifications is not null)
+        {
+            if (generatedPassword is null)
+            {
+                await notifications.NotifyTemplatedAsync(
+                    user.Id,
+                    $"Workspace access updated ({tenant.Name})",
+                    $"{actor.UserName} assigned you the {role} role in {tenant.Name}.",
+                    EmailTemplateKeys.WorkspaceMembershipChanged,
+                    new Dictionary<string, string>
+                    {
+                        ["WorkspaceName"] = tenant.Name,
+                        ["ActorEmail"] = actor.UserName,
+                        ["AssignedRole"] = role,
+                        ["ChangeSummary"] = existingMembership is null ? "Added to workspace" : "Workspace role updated"
+                    },
+                    $"/t/{tenant.Slug}/dashboard",
+                    broadcastWebhook: false,
+                    explicitTenantId: tenantId);
+            }
+
+            if (tenant.MaxUsers is int maxU && maxU > 0)
+            {
+                var updatedCount = await db.UserTenantMemberships.IgnoreQueryFilters().CountAsync(m => m.TenantId == tenantId);
+                if (updatedCount >= Math.Max(1, (int)Math.Ceiling(maxU * 0.9)))
+                {
+                    var pct = (int)Math.Round(updatedCount * 100.0 / maxU);
+                    var eventTitle = updatedCount >= maxU ? $"User Quota Reached ({updatedCount} / {maxU})" : $"User Quota Warning ({pct}%)";
+                    var quotaTokens = new Dictionary<string, string>
+                    {
+                        ["WorkspaceName"] = tenant.Name,
+                        ["WorkspaceSlug"] = tenant.Slug,
+                        ["EventTitle"] = eventTitle,
+                        ["EventSummary"] = $"Workspace '{tenant.Name}' is using {updatedCount} of {maxU} licensed user seats ({pct}%).",
+                        ["ActorEmail"] = actor.UserName,
+                        ["ActionUrl"] = "/platform/tenants"
+                    };
+                    await notifications.NotifyRoleTemplatedAsync(
+                        Roles.Admin,
+                        eventTitle,
+                        quotaTokens["EventSummary"],
+                        EmailTemplateKeys.WorkspaceLifecycleAlert,
+                        quotaTokens,
+                        "/platform/tenants",
+                        explicitTenantId: tenantId,
+                        broadcastWebhook: false,
+                        cooldownKey: $"quota:users:{tenantId}:{updatedCount >= maxU}",
+                        cooldown: TimeSpan.FromHours(6));
+                    if (!string.IsNullOrWhiteSpace(tenant.ContactEmail))
+                    {
+                        _ = notifications.SendTemplateEmailAsync(tenant.ContactEmail, EmailTemplateKeys.WorkspaceLifecycleAlert, quotaTokens);
+                    }
+                }
+            }
+        }
+
         return OpResult.Success(generatedPassword);
     }
 

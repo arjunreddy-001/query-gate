@@ -51,8 +51,9 @@
                 @if (isAdmin || isAuditor)
                 {
                     <NavLink class="nav-item" href="admin/insights"><Icon Name="bar-chart" /><span class="lbl">Insights</span></NavLink>
-                    var accessExpanded = accessOpen ?? InPath("admin/users", "admin/permissions", "admin/matrix");
-                    <button type="button" class="nav-item nav-group-toggle @(accessExpanded ? "open" : "")" data-nav-group-toggle aria-expanded="@(accessExpanded ? "true" : "false")" @onclick="() => accessOpen = !accessExpanded" @onclick:stopPropagation>
+                    var accessActive = InPath("admin/users", "admin/permissions", "admin/matrix");
+                    var accessExpanded = accessOpen ?? accessActive;
+                    <button type="button" class="nav-item nav-group-toggle @(accessExpanded ? "open" : "") @(accessActive ? "has-active" : "")" data-nav-group-toggle aria-expanded="@(accessExpanded ? "true" : "false")" @onclick="() => accessOpen = !accessExpanded" @onclick:stopPropagation>
                         <Icon Name="users" /><span class="lbl">Access</span><span class="nav-caret lbl"><Icon Name="chevron-down" /></span>
                     </button>
                     @if (accessExpanded)
@@ -66,8 +67,9 @@
                             <NavLink class="nav-item" href="admin/matrix"><Icon Name="grid" /><span class="lbl">Access matrix</span></NavLink>
                         </div>
                     }
-                    var logsExpanded = logsOpen ?? InPath("admin/audit", "admin/logs");
-                    <button type="button" class="nav-item nav-group-toggle @(logsExpanded ? "open" : "")" data-nav-group-toggle aria-expanded="@(logsExpanded ? "true" : "false")" @onclick="() => logsOpen = !logsExpanded">
+                    var logsActive = InPath("admin/audit", "admin/logs");
+                    var logsExpanded = logsOpen ?? logsActive;
+                    <button type="button" class="nav-item nav-group-toggle @(logsExpanded ? "open" : "") @(logsActive ? "has-active" : "")" data-nav-group-toggle aria-expanded="@(logsExpanded ? "true" : "false")" @onclick="() => logsOpen = !logsExpanded" @onclick:stopPropagation>
                         <Icon Name="list" /><span class="lbl">Logs</span><span class="nav-caret lbl"><Icon Name="chevron-down" /></span>
                     </button>
                     @if (logsExpanded)
@@ -95,7 +97,6 @@
                 <NavLink class="nav-item" href="platform/health" rel="external"><Icon Name="activity" /><span class="lbl">Platform health</span></NavLink>
                 <NavLink class="nav-item" href="platform/audit" rel="external"><Icon Name="list" /><span class="lbl">Platform audit</span></NavLink>
                 <NavLink class="nav-item" href="platform/settings" rel="external"><Icon Name="cog" /><span class="lbl">Platform settings</span></NavLink>
-                <NavLink class="nav-item" href="select-tenant" rel="external"><Icon Name="users" /><span class="lbl">Switch workspace</span></NavLink>
             }
         </nav>
         <button class="nav-item pin-btn" type="button" data-nav-toggle title="Pin or unpin sidebar"><Icon Name="panel" /><span class="lbl">Pin sidebar</span></button>

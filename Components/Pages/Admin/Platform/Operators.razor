@@ -1,6 +1,7 @@
 @page "/platform/operators"
 @attribute [Authorize(Roles = Roles.SuperAdmin)]
 @inherits PageBase
+@using DbAccessManager.Services.Email
 @inject PlatformAdminService PlatformAdmin
 
 <PageTitle>Platform Operators · Query Gate</PageTitle>
@@ -17,14 +18,15 @@
     </div>
 </div>
 
-@if (generatedSecret is not null)
-{
-    <div class="alert info">
-        <b>Temporary password for @secretFor</b>, shown once. The user must change it at first sign-in.
-        <div class="secret" style="margin-top:8px">@generatedSecret</div>
-        <button class="btn btn-sm" style="margin-top:8px" type="button" @onclick="() => generatedSecret = null">Dismiss</button>
-    </div>
-}
+<TempPasswordBanner RecipientEmail="@secretFor"
+                    RecipientDisplayName="@secretDisplayName"
+                    Password="@generatedSecret"
+                    TemplateKey="@EmailTemplateKeys.UserWelcomeCredentials"
+                    WorkspaceName="Platform"
+                    AssignedRole="@Roles.SuperAdmin"
+                    Actor="Me"
+                    UsePlatformSmtp="true"
+                    OnDismiss="() => generatedSecret = null" />
 
 <div class="card">
     @if (!ready)
@@ -140,7 +142,7 @@
     private List<PlatformOperatorInfo> operators = [];
     private int activeCount;
     private bool ready, showAddModal, saving;
-    private string newEmail = "", newDisplayName = "", secretFor = "";
+    private string newEmail = "", newDisplayName = "", secretFor = "", secretDisplayName = "";
     private string? generatedSecret;
     private PlatformOperatorInfo? confirmingRevoke;
 
@@ -176,6 +178,7 @@
                 {
                     generatedSecret = res.Value;
                     secretFor = newEmail.Trim();
+                    secretDisplayName = newDisplayName.Trim();
                 }
                 showAddModal = false;
                 await LoadAsync();

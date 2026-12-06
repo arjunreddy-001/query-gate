@@ -69,6 +69,15 @@
         });
     }
 
+    function closeExportDropdowns(blurInside) {
+        document.querySelectorAll('.export-dropdown.is-open').forEach(function (el) {
+            el.classList.remove('is-open');
+        });
+        if (blurInside && document.activeElement && document.activeElement.closest && document.activeElement.closest('.export-dropdown')) {
+            if (document.activeElement.blur) document.activeElement.blur();
+        }
+    }
+
     function handleTopbarDropdownOutside(e) {
         var openDropdowns = document.querySelectorAll('details.topbar-workspace[open], details.topbar-user[open]');
         if (!openDropdowns.length) return;
@@ -122,19 +131,16 @@
     document.addEventListener('click', function (e) {
         var exportMenuBtn = e.target.closest && e.target.closest('.export-dropdown > button');
         if (exportMenuBtn) {
+            if (exportMenuBtn.disabled) return;
             var dd = exportMenuBtn.closest('.export-dropdown');
             var willOpen = dd && !dd.classList.contains('is-open');
-            document.querySelectorAll('.export-dropdown.is-open').forEach(function (el) {
-                el.classList.remove('is-open');
-            });
+            closeExportDropdowns(!willOpen);
             if (dd && willOpen) dd.classList.add('is-open');
             return;
         }
         var exportItem = e.target.closest && e.target.closest('.export-dropdown-item');
         if (exportItem || !(e.target.closest && e.target.closest('.export-dropdown'))) {
-            document.querySelectorAll('.export-dropdown.is-open').forEach(function (el) {
-                el.classList.remove('is-open');
-            });
+            closeExportDropdowns(!!exportItem);
         }
 
         var navToggle = e.target.closest && e.target.closest('[data-mobile-nav-toggle]');
@@ -171,12 +177,14 @@
         if (e.key === 'Escape') {
             closeMobileNav();
             closeTopbarDropdowns();
+            closeExportDropdowns(true);
         }
     });
 
     document.addEventListener('enhancedload', function () {
         closeMobileNav();
         closeTopbarDropdowns();
+        closeExportDropdowns(true);
     });
     window.addEventListener('popstate', function () {
         closeMobileNav();
@@ -191,34 +199,83 @@
     // Draggable splitter between the SQL editor and the results.
     var SPLIT_H_KEY = 'dbam-ws-split-h';
     var SPLIT_V_KEY = 'dbam-ws-split-v';
+    var MIN_EDITOR_H = 120;
+    var MIN_RESULTS_H = 105;
+    var MIN_EDITOR_W = 280;
+    var MIN_RESULTS_W = 285;
     var drag = null;
+    function getBodyDirectionIsHoriz(body, isHorizOverride) {
+        if (body && window.getComputedStyle) {
+            var cs = window.getComputedStyle(body);
+            if (cs.display === 'flex' || cs.display === 'inline-flex') {
+                return cs.flexDirection === 'row' || cs.flexDirection === 'row-reverse';
+            }
+        }
+        return typeof isHorizOverride === 'boolean' ? isHorizOverride : !!(body && body.classList.contains('ws-body-horizontal'));
+    }
+    function isSplitContainerReady(body, isHoriz) {
+        if (!body || body.classList.contains('results-hidden')) return false;
+        var rect = body.getBoundingClientRect();
+        if (isHoriz) return rect.width >= (MIN_EDITOR_W + MIN_RESULTS_W);
+        return rect.height >= (MIN_EDITOR_H + MIN_RESULTS_H);
+    }
     function clampSplitPx(value, isHoriz, body) {
         var num = parseFloat(value);
         if (!Number.isFinite(num) || num <= 0) return null;
         if (isHoriz) {
             var parentW = body ? body.getBoundingClientRect().width : 0;
-            var maxW = parentW > 0 ? Math.max(160, parentW - 160) : 2400;
-            return Math.min(maxW, Math.max(160, Math.round(num)));
+            if (parentW < (MIN_EDITOR_W + MIN_RESULTS_W)) return null;
+            var maxW = Math.max(MIN_EDITOR_W, parentW - MIN_RESULTS_W);
+            return Math.min(maxW, Math.max(MIN_EDITOR_W, Math.round(num)));
         }
         var parentH = body ? body.getBoundingClientRect().height : 0;
-        var maxH = parentH > 0 ? Math.max(80, parentH - 100) : 2400;
-        return Math.min(maxH, Math.max(80, Math.round(num)));
+        if (parentH < (MIN_EDITOR_H + MIN_RESULTS_H)) return null;
+        var maxH = Math.max(MIN_EDITOR_H, parentH - MIN_RESULTS_H);
+        return Math.min(maxH, Math.max(MIN_EDITOR_H, Math.round(num)));
+    }
+    function ensureSplitResizeObserver(body) {
+        if (!body || body._dbamSplitRo || typeof ResizeObserver === 'undefined') return;
+        var roRaf = 0;
+        var lastW = 0;
+        var lastH = 0;
+        body._dbamSplitRo = new ResizeObserver(function () {
+            if (roRaf) cancelAnimationFrame(roRaf);
+            roRaf = requestAnimationFrame(function () {
+                roRaf = 0;
+                if (!document.body.contains(body)) return;
+                var rect = body.getBoundingClientRect();
+                var rw = Math.round(rect.width);
+                var rh = Math.round(rect.height);
+                if (rw === lastW && rh === lastH) return;
+                lastW = rw;
+                lastH = rh;
+                applySavedSplitSize();
+                if (window.dbam && window.dbam.editorLayout) {
+                    window.dbam.editorLayout('main');
+                }
+            });
+        });
+        body._dbamSplitRo.observe(body);
     }
     function applySavedSplitSize(isHorizOverride) {
         var body = document.querySelector('.ws-body');
         if (!body) return;
+        ensureSplitResizeObserver(body);
         var pane = body.querySelector('.ws-editor-pane');
         if (!pane) return;
-        var isHoriz = typeof isHorizOverride === 'boolean' ? isHorizOverride : body.classList.contains('ws-body-horizontal');
-        var savedH = store.get(SPLIT_H_KEY);
-        var savedV = store.get(SPLIT_V_KEY);
-        if (savedH && !pane.dataset.hFlex) {
-            var clampedH = clampSplitPx(savedH, true, isHoriz ? body : null);
-            if (clampedH !== null) pane.dataset.hFlex = clampedH + 'px';
+        var isHoriz = getBodyDirectionIsHoriz(body, isHorizOverride);
+        // Keep dataset.hFlex / dataset.vFlex as raw unclamped preferences from localStorage or drag.
+        if (!pane.dataset.hFlex) {
+            var savedH = parseFloat(store.get(SPLIT_H_KEY));
+            if (Number.isFinite(savedH) && savedH > 0) pane.dataset.hFlex = Math.round(savedH) + 'px';
         }
-        if (savedV && !pane.dataset.vFlex) {
-            var clampedV = clampSplitPx(savedV, false, isHoriz ? null : body);
-            if (clampedV !== null) pane.dataset.vFlex = clampedV + 'px';
+        if (!pane.dataset.vFlex) {
+            var savedV = parseFloat(store.get(SPLIT_V_KEY));
+            if (Number.isFinite(savedV) && savedV > 0) pane.dataset.vFlex = Math.round(savedV) + 'px';
+        }
+        if (!isSplitContainerReady(body, isHoriz)) {
+            pane.style.flex = '';
+            return;
         }
         if (isHoriz) {
             var hPx = pane.dataset.hFlex ? clampSplitPx(pane.dataset.hFlex, true, body) : null;
@@ -230,9 +287,10 @@
     }
     window.dbamTheme.syncSplitSize = applySavedSplitSize;
     function startSplitDrag(s, clientX, clientY) {
-        var pane = s.closest('.ws-body') ? s.closest('.ws-body').querySelector('.ws-editor-pane') : document.getElementById('sql-editor');
+        var body = s.closest('.ws-body');
+        var pane = body ? body.querySelector('.ws-editor-pane') : document.getElementById('sql-editor');
         if (!pane) return false;
-        var isHoriz = !!s.closest('.ws-body-horizontal');
+        var isHoriz = body ? getBodyDirectionIsHoriz(body) : !!s.closest('.ws-body-horizontal');
         drag = {
             isHoriz: isHoriz,
             x: clientX,
@@ -251,14 +309,14 @@
         drag.moved = true;
         if (drag.isHoriz) {
             var parentW = drag.pane.parentElement ? drag.pane.parentElement.getBoundingClientRect().width : 800;
-            var maxW = Math.max(160, parentW - 160);
-            var w = Math.min(maxW, Math.max(160, Math.round(drag.w + (clientX - drag.x))));
+            var maxW = Math.max(MIN_EDITOR_W, parentW - MIN_RESULTS_W);
+            var w = Math.min(maxW, Math.max(MIN_EDITOR_W, Math.round(drag.w + (clientX - drag.x))));
             drag.pane.dataset.hFlex = w + 'px';
             drag.pane.style.flex = '0 0 ' + w + 'px';
         } else {
             var parentH = drag.pane.parentElement ? drag.pane.parentElement.getBoundingClientRect().height : 600;
-            var maxH = Math.max(80, parentH - 100);
-            var h = Math.min(maxH, Math.max(80, Math.round(drag.h + (clientY - drag.y))));
+            var maxH = Math.max(MIN_EDITOR_H, parentH - MIN_RESULTS_H);
+            var h = Math.min(maxH, Math.max(MIN_EDITOR_H, Math.round(drag.h + (clientY - drag.y))));
             drag.pane.dataset.vFlex = h + 'px';
             drag.pane.style.flex = '0 0 ' + h + 'px';
         }
@@ -312,16 +370,35 @@
         }
     });
 
-    // Keep split layout flex-basis synced when orientation toggles
+    // Keep split layout flex-basis synced when orientation, visibility, or workspace mount changes
+    var lastSplitBody = null;
     var lastHorizState = null;
-    var splitLayoutObserver = new MutationObserver(function () {
+    var lastHiddenState = null;
+    function syncSplitFromDom() {
         var body = document.querySelector('.ws-body');
-        if (!body) return;
-        var isHoriz = body.classList.contains('ws-body-horizontal');
-        if (lastHorizState !== isHoriz) {
+        if (!body) {
+            lastSplitBody = null;
+            lastHorizState = null;
+            lastHiddenState = null;
+            return;
+        }
+        var isHoriz = getBodyDirectionIsHoriz(body);
+        var isHidden = body.classList.contains('results-hidden');
+        if (lastSplitBody !== body || lastHorizState !== isHoriz || lastHiddenState !== isHidden) {
+            lastSplitBody = body;
             lastHorizState = isHoriz;
+            lastHiddenState = isHidden;
             applySavedSplitSize(isHoriz);
         }
+    }
+    var splitLayoutObserver = new MutationObserver(syncSplitFromDom);
+    splitLayoutObserver.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', syncSplitFromDom);
+    } else {
+        syncSplitFromDom();
+    }
+    window.addEventListener('load', function () {
+        applySavedSplitSize();
     });
-    splitLayoutObserver.observe(root, { subtree: true, attributes: true, attributeFilter: ['class'] });
 })();

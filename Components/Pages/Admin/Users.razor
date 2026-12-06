@@ -1,6 +1,7 @@
 @page "/admin/users"
 @attribute [Authorize(Roles = Roles.AdminOrSuperAdmin)]
 @inherits PageBase
+@using DbAccessManager.Services.Email
 @inject UserAdminService UserAdmin
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 
@@ -14,14 +15,14 @@
     </div>
 </div>
 
-@if (secret is not null)
-{
-    <div class="alert info">
-        <b>Temporary password for @secretFor</b>, shown once. The user must change it at first sign-in.
-        <div class="secret" style="margin-top:8px">@secret</div>
-        <button class="btn btn-sm" style="margin-top:8px" @onclick="() => secret = null">Dismiss</button>
-    </div>
-}
+<TempPasswordBanner RecipientEmail="@secretFor"
+                    RecipientDisplayName="@secretDisplayName"
+                    Password="@secret"
+                    TemplateKey="@secretTemplateKey"
+                    WorkspaceName="@(TenantCtx?.Name ?? "Query Gate")"
+                    AssignedRole="@secretRole"
+                    Actor="Me"
+                    OnDismiss="() => secret = null" />
 
 <div class="toolbar"><input class="grow" type="search" placeholder="Search by name or email…" @bind="search" @bind:event="oninput" @bind:after="Load" /></div>
 
@@ -136,7 +137,7 @@
     private List<(ApplicationUser User, string[] Roles)> list = [];
     private HashSet<string> selected = [];
     private HashSet<string> superAdminIds = [];
-    private string search = "", newEmail = "", newName = "", newRole = Roles.Developer, secretFor = "";
+    private string search = "", newEmail = "", newName = "", newRole = Roles.Developer, secretFor = "", secretDisplayName = "", secretRole = "", secretTemplateKey = EmailTemplateKeys.UserWelcomeCredentials;
     private string? secret;
     private DateTime? newExpiry, editExpiry;
     private int? editTimeout;
@@ -172,9 +173,12 @@
     private async Task Create()
     {
         var result = await UserAdmin.CreateAsync(Me, newEmail.Trim(), newName.Trim(), newRole, newExpiry is null ? null : new DateTimeOffset(newExpiry.Value));
-        Say(result, "User created.");
+        var isExistingUserAdded = string.Equals(result.Value, "Existing user was added to this workspace.", StringComparison.Ordinal);
+        Say(result, isExistingUserAdded ? "Existing user added to this workspace." : "User created.");
         if (!result.Ok) return;
         var email = newEmail.Trim();
+        var createdDisplayName = newName.Trim();
+        var createdRole = newRole;
         if (grantOnCreate && !newAccess.HasAccessToGrant)
             Say("User created, but no database was selected, so no access was granted. Use Grant access on the user row.", true);
         if (grantOnCreate && newAccess.HasAccessToGrant)
@@ -191,14 +195,29 @@
                 Say(grant, $"User created with access to {grant.Value} database(s).");
             }
         }
-        secret = result.Value; secretFor = email; creating = false; newEmail = newName = ""; newExpiry = null; grantOnCreate = false; newAccess.Reset(); await Load();
+        if (!isExistingUserAdded && !string.IsNullOrWhiteSpace(result.Value))
+        {
+            secret = result.Value;
+            secretFor = email;
+            secretDisplayName = createdDisplayName;
+            secretRole = createdRole;
+            secretTemplateKey = EmailTemplateKeys.UserWelcomeCredentials;
+        }
+        creating = false; newEmail = newName = ""; newExpiry = null; grantOnCreate = false; newAccess.Reset(); await Load();
     }
 
     private async Task Reset(ApplicationUser u)
     {
         var result = await UserAdmin.ResetPasswordAsync(Me, u.Id);
         Say(result, "Password reset.");
-        if (result.Ok) { secret = result.Value; secretFor = u.Email ?? ""; }
+        if (result.Ok)
+        {
+            secret = result.Value;
+            secretFor = u.Email ?? "";
+            secretDisplayName = u.DisplayName ?? "";
+            secretRole = "";
+            secretTemplateKey = EmailTemplateKeys.PasswordResetCredentials;
+        }
         await Load();
     }
 

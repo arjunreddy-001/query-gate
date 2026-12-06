@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using DbAccessManager.Services.Providers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -316,10 +317,27 @@ public sealed class HealthMonitorService(
                     select ur.UserId).ToListAsync();
 
                 var allTargetUserIds = tenantAdmins.Concat(superAdmins).Distinct().ToList();
+                var templateKey = isOnline ? EmailTemplateKeys.DatabaseOnline : EmailTemplateKeys.DatabaseOffline;
+                var tokens = new Dictionary<string, string>
+                {
+                    ["DatabaseName"] = d.Name,
+                    ["Environment"] = d.Environment,
+                    ["Engine"] = d.Engine.ToString(),
+                    ["ErrorMessage"] = message,
+                    ["LatencyMs"] = latencyMs.ToString()
+                };
                 var isFirst = true;
                 foreach (var uid in allTargetUserIds)
                 {
-                    await notifications.NotifyAsync(uid, title, msg, "/admin/databases", broadcastWebhook: isFirst);
+                    await notifications.NotifyTemplatedAsync(
+                        uid,
+                        title,
+                        msg,
+                        templateKey,
+                        tokens,
+                        "/admin/databases",
+                        broadcastWebhook: isFirst,
+                        explicitTenantId: d.TenantId);
                     isFirst = false;
                 }
 

@@ -39,9 +39,9 @@ Use **Defaults** beside an environment to configure allow grants for each role, 
    - **Default timeout** and **Max rows**: per-database limits.
    - Click **Test connection**, then **Save**. The connection string is encrypted at rest and never shown again (edit it by entering a new one; leave blank to keep the current).
    - Name uniqueness is checked by **Name + Environment**. The same name can be used across environments.
-3. **Create users**: _Admin → Users → New user_
+3. **Create users**: _Admin -> Users -> New user_
    - Enter email, display name, role, optional account expiry.
-   - A **temporary password is shown once**; copy it and share it securely. The user must change it at first sign-in.
+   - A **temporary password is shown once**. Use the copy icon to copy it in one click, or click **Send via email** to deliver the branded welcome email manually when ready. The user must change it at first sign-in.
 4. **Grant access**: _Admin → Permissions_ (see §4), or let users request it (see §6).
 5. Users sign in and can query the databases they have been granted.
 
@@ -234,7 +234,9 @@ The cache card below the settings lets admins reload or clear cached object meta
 
 **Automated Schema PII Discovery:** under **Admin → Settings → Data Masking**, click **Scan Schema for PII** to scan any registered database against 11 regulatory compliance categories (GDPR, HIPAA, PCI-DSS, SOC 2). The scanner highlights unprotected columns and provides a 1-click **Protect** button that automatically creates dynamic masking rules without manual regex authoring.
 
-**Email & SMTP:** configure outgoing mail settings (host, port, SSL/TLS, username, password, sender address, and optional sender display name) directly in the UI. Passwords are encrypted at rest with AES-256-GCM. Use the _Send test_ button to verify deliverability with live SMTP status feedback.
+**Email & SMTP:** configure outgoing mail settings (host, port, SSL/TLS, username, password, sender address, and optional sender display name) directly in the UI. Passwords are encrypted at rest with AES-256-GCM. Use the _Send test email_ button to verify deliverability with live SMTP status feedback. Workspaces without custom SMTP automatically fall back to Platform SMTP (configured in `/platform/settings`) or deployment `Smtp:*` settings.
+
+**Email Templates (`/platform/settings?tab=templates`):** `SuperAdmin` operators can customize, enable or disable, live-preview (Split, Editor, Preview across Desktop, Mobile, Plain Text), reset, and test-send all Query Gate branded email templates covering credentials, access/script workflows, direct access changes, security alerts, password changes, lockouts, and database health under **Platform Settings -> Email Templates**.
 
 **Collaboration webhooks:** configure instant webhook dispatches to Slack, Microsoft Teams, Zoho Cliq, Discord, or generic webhook receivers. Filter alerts by all events, requests only, or script executions only. Use the _Test_ button to verify end-to-end webhook delivery.
 
@@ -284,7 +286,7 @@ Users with the `SuperAdmin` role have implicit `Admin` access across all workspa
 - **Platform Operators (`/platform/operators`)**: Promote existing accounts or create new `SuperAdmin` operators, and revoke operator access (protected against self-revocation and removing the last active `SuperAdmin`).
 - **Platform Health (`/platform/health`)**: Monitor database online/offline counts, average latency, quota consumption, and 24-hour application errors across all tenants without exposing query SQL or result data.
 - **Platform Audit Logs (`/platform/audit`)**: Inspect platform-level events (workspace provisioning, custom domains, operator promotions/revocations, and global settings updates).
-- **Platform Settings (`/platform/settings`)**: Toggle global maintenance mode and enforce custom domain suffix allowlists.
+- **Platform Settings (`/platform/settings`)**: Organized into tabs for General & Domains (global maintenance mode, default landing page, custom domain suffix allowlists, public base URL), Platform SMTP (fallback mailer and platform alerts), and Email Templates (customize, preview, and test all 24 branded templates).
 
 To grant or assume the `SuperAdmin` role:
 

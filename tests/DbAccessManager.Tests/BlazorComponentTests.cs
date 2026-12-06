@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Bunit;
 using DbAccessManager.Components.Account.Pages;
 using DbAccessManager.Components.Account.Shared;
+using DbAccessManager.Components.Layout;
 using DbAccessManager.Components.Pages;
 using DbAccessManager.Components.Pages.Admin;
 using DbAccessManager.Components.Pages.QueryWorkspace;
@@ -384,5 +385,231 @@ public class BlazorComponentTests : BunitContext
         var qTabsIdx = queryMarkup.IndexOf("<div class=\"ws-tabs\">", StringComparison.Ordinal);
         Assert.True(qBarIdx > 0 && qTabsIdx > 0, "Workspace toolbar and tabs should exist in Query.razor");
         Assert.True(qBarIdx < qTabsIdx, "Toolbar (.ws-bar) must appear before tabs (.ws-tabs)");
+    }
+
+    [Fact]
+    public async Task MainLayout_RemovesSidebarSwitchWorkspace_KeepsTopbarWorkspaceHub_AndMarksActiveSubmenuGroup()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options;
+        var acmeId = Guid.NewGuid();
+        var betaId = Guid.NewGuid();
+        await using (var initDb = new ApplicationDbContext(options))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            initDb.Users.Add(new ApplicationUser { Id = "super-1", UserName = "super@example.com", Email = "super@example.com", DisplayName = "Super Admin" });
+            initDb.Tenants.AddRange(
+                new Tenant { Id = acmeId, Name = "Acme Corp", Slug = "acme", IsActive = true },
+                new Tenant { Id = betaId, Name = "Beta Labs", Slug = "beta", IsActive = true }
+            );
+            await initDb.SaveChangesAsync();
+        }
+
+        RegisterLayoutServices(options, "super-1", "super@example.com", Roles.SuperAdmin, acmeId, "acme", "Acme Corp");
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo("http://localhost/admin/users");
+
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = Render<MainLayout>(p => p.Add(x => x.Body, builder => builder.AddContent(0, "Body")));
+
+        cut.WaitForAssertion(() => Assert.Contains("Acme Corp", cut.Find("details.topbar-workspace").TextContent));
+
+        var sidebar = cut.Find("aside#app-navigation");
+        Assert.DoesNotContain("Switch workspace", sidebar.TextContent);
+        Assert.Empty(sidebar.QuerySelectorAll("a[href='select-tenant'], a[href='/select-tenant']"));
+
+        var topbarWorkspace = cut.Find("details.topbar-workspace");
+        Assert.Contains("Switch Workspace", topbarWorkspace.TextContent);
+        var hubLink = topbarWorkspace.QuerySelector("a[href='/select-tenant']");
+        Assert.NotNull(hubLink);
+        Assert.Contains("Workspace Hub", hubLink!.TextContent);
+
+        var accessToggle = sidebar.QuerySelectorAll("button.nav-group-toggle")
+            .First(b => b.TextContent.Contains("Access"));
+        Assert.Contains("open", accessToggle.ClassList);
+        Assert.Contains("has-active", accessToggle.ClassList);
+
+        var activeUsersLink = sidebar.QuerySelector(".nav-sub a[href='admin/users']");
+        Assert.NotNull(activeUsersLink);
+        Assert.Contains("active", activeUsersLink!.ClassList);
+    }
+
+    [Theory]
+    [InlineData("super-1", Roles.SuperAdmin, 2, true)]
+    [InlineData("dev-multi", Roles.Developer, 2, true)]
+    [InlineData("dev-single", Roles.Developer, 1, false)]
+    public async Task CommandPalette_ShowsWorkspaceHub_OnlyWhenUserCanSwitchWorkspaces(
+        string userId, string role, int activeMembershipCount, bool expectWorkspaceHub)
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options;
+        var t1 = Guid.NewGuid();
+        var t2 = Guid.NewGuid();
+        await using (var initDb = new ApplicationDbContext(options))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            initDb.Users.Add(new ApplicationUser { Id = userId, UserName = $"{userId}@example.com", Email = $"{userId}@example.com" });
+            initDb.Tenants.AddRange(
+                new Tenant { Id = t1, Name = "Workspace One", Slug = "ws-1", IsActive = true },
+                new Tenant { Id = t2, Name = "Workspace Two", Slug = "ws-2", IsActive = true }
+            );
+            initDb.UserTenantMemberships.Add(new UserTenantMembership { UserId = userId, TenantId = t1, Role = role });
+            if (activeMembershipCount > 1)
+            {
+                initDb.UserTenantMemberships.Add(new UserTenantMembership { UserId = userId, TenantId = t2, Role = role });
+            }
+            await initDb.SaveChangesAsync();
+        }
+
+        RegisterLayoutServices(options, userId, $"{userId}@example.com", role, t1, "ws-1", "Workspace One");
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = Render<CommandPalette>();
+
+        await cut.InvokeAsync(() => cut.Instance.OpenPalette());
+
+        var items = cut.FindAll(".cmd-palette-item");
+        var hasHub = items.Any(i => i.TextContent.Contains("Workspace Hub"));
+        Assert.Equal(expectWorkspaceHub, hasHub);
+    }
+
+    [Fact]
+    public async Task AuditLogsAndMatrixPages_RenderExportDropdownStructureAndDisabledState()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options;
+        await using (var initDb = new ApplicationDbContext(options))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+        }
+
+        RegisterLayoutServices(options, "admin-1", "admin@example.com", Roles.Admin, Guid.Empty, "", "Default");
+        Services.AddSingleton(new ClientInfo());
+
+        // Empty state: Export button is disabled and wrapped inside .export-dropdown with .export-dropdown-menu
+        var auditCut = Render<Audit>();
+        auditCut.WaitForAssertion(() => Assert.DoesNotContain("Loading audit logs", auditCut.Markup));
+        var auditTrigger = auditCut.Find(".export-dropdown > button");
+        Assert.True(auditTrigger.HasAttribute("disabled"));
+        Assert.Equal(3, auditCut.FindAll(".export-dropdown > .export-dropdown-menu > .export-dropdown-item").Count);
+
+        var logsCut = Render<Logs>();
+        logsCut.WaitForAssertion(() => Assert.DoesNotContain("Loading application logs", logsCut.Markup));
+        var logsTrigger = logsCut.Find(".export-dropdown > button");
+        Assert.True(logsTrigger.HasAttribute("disabled"));
+        Assert.Equal(3, logsCut.FindAll(".export-dropdown > .export-dropdown-menu > .export-dropdown-item").Count);
+
+        var matrixCut = Render<Matrix>();
+        matrixCut.WaitForAssertion(() => Assert.NotNull(matrixCut.Find(".export-dropdown")));
+        var matrixTrigger = matrixCut.Find(".export-dropdown > button");
+        Assert.True(matrixTrigger.HasAttribute("disabled"));
+        Assert.Equal(3, matrixCut.FindAll(".export-dropdown > .export-dropdown-menu > .export-dropdown-item").Count);
+
+        // Seed rows and verify Audit & Logs enable their Export trigger
+        await using (var seedDb = new ApplicationDbContext(options))
+        {
+            seedDb.AuditLogs.Add(new AuditLog
+            {
+                UserId = "admin-1",
+                UserName = "admin@example.com",
+                Category = "Query",
+                Action = "Execute",
+                Outcome = "Success",
+                Timestamp = DateTime.UtcNow
+            });
+            seedDb.AppLogs.Add(new AppLog
+            {
+                Level = "Error",
+                Message = "Sample error",
+                UserName = "admin@example.com",
+                Timestamp = DateTime.UtcNow
+            });
+            await seedDb.SaveChangesAsync();
+        }
+
+        var populatedAudit = Render<Audit>();
+        populatedAudit.WaitForAssertion(() => Assert.False(populatedAudit.Find(".export-dropdown > button").HasAttribute("disabled")));
+
+        var populatedLogs = Render<Logs>();
+        populatedLogs.WaitForAssertion(() => Assert.False(populatedLogs.Find(".export-dropdown > button").HasAttribute("disabled")));
+    }
+
+    [Fact]
+    public void WorkspaceSplit_DefaultsEditorLargerThanResults_AndGuardsEarlySplitClamping()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var workspaceCss = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "css", "workspace.css"));
+        Assert.Contains(".ws-editor-pane {\n  flex: 1.85 1 0%;\n  min-height: 120px;", workspaceCss);
+        Assert.Contains(".results {\n  flex: 1 1 0%;", workspaceCss);
+
+        var themeJs = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "js", "theme.js"));
+        Assert.Contains("isSplitContainerReady", themeJs);
+        Assert.Contains("ensureSplitResizeObserver", themeJs);
+        Assert.Contains("if (!isSplitContainerReady(body, isHoriz))", themeJs);
+    }
+
+    private void RegisterLayoutServices(
+        DbContextOptions<ApplicationDbContext> options,
+        string userId,
+        string email,
+        string role,
+        Guid tenantId,
+        string tenantSlug,
+        string tenantName)
+    {
+        var factory = new TestDbContextFactory(options);
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Encryption:Key"] = Convert.ToBase64String(new byte[32])
+            })
+            .Build();
+        var memCache = new MemoryCache(new MemoryCacheOptions());
+        var tenantCtx = new TenantContext();
+        tenantCtx.SetTenant(tenantId, tenantSlug, tenantName);
+        var tenantAccessor = new TenantContextAccessor { Current = tenantCtx };
+        var crypto = new CryptoService(config);
+        var settingsSvc = new SettingsService(factory, memCache, tenantAccessor);
+        var auditSvc = new AuditService(factory, NullLogger<AuditService>.Instance);
+        var httpServices = new ServiceCollection();
+        httpServices.AddHttpClient();
+        var httpFactory = httpServices.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        var webhookSvc = new WebhookService(factory, httpFactory, NullLogger<WebhookService>.Instance);
+        var notificationSvc = new NotificationService(factory, config, settingsSvc, crypto, webhookSvc, NullLogger<NotificationService>.Instance);
+        var permSvc = new PermissionService(factory, memCache);
+        var scopeFactory = new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        var accessConfig = new AccessConfigurationService(factory, scopeFactory, auditSvc, NullLogger<AccessConfigurationService>.Instance, null, permSvc, memCache, notificationSvc);
+
+        Services.AddSingleton<IConfiguration>(config);
+        Services.AddSingleton<IMemoryCache>(memCache);
+        Services.AddSingleton<IDbContextFactory<ApplicationDbContext>>(factory);
+        Services.AddSingleton<AuthenticationStateProvider>(new CustomAuthStateProvider(userId, email, role));
+        Services.AddSingleton<ITenantContext>(tenantCtx);
+        Services.AddSingleton<ITenantContextAccessor>(tenantAccessor);
+        Services.AddSingleton(crypto);
+        Services.AddSingleton(settingsSvc);
+        Services.AddSingleton(auditSvc);
+        Services.AddSingleton(webhookSvc);
+        Services.AddSingleton(notificationSvc);
+        Services.AddSingleton(permSvc);
+        Services.AddSingleton(accessConfig);
+        Services.AddSingleton<ToastService>();
+        Services.AddSingleton(new UserProfileEvents());
+    }
+
+    private sealed class CustomAuthStateProvider(string userId, string email, string role) : AuthenticationStateProvider
+    {
+        public override Task<AuthenticationState> GetAuthenticationStateAsync()
+        {
+            var identity = new ClaimsIdentity(
+            [
+                new Claim(ClaimTypes.NameIdentifier, userId),
+                new Claim(ClaimTypes.Name, email),
+                new Claim(ClaimTypes.Role, role)
+            ], "Test");
+            return Task.FromResult(new AuthenticationState(new ClaimsPrincipal(identity)));
+        }
     }
 }

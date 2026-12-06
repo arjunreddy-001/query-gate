@@ -1,6 +1,7 @@
 @page "/platform/tenants"
 @attribute [Authorize(Roles = Roles.SuperAdmin)]
 @inherits PageBase
+@using DbAccessManager.Services.Email
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject PlatformAdminService PlatformAdmin
 
@@ -20,14 +21,14 @@
         </div>
     </div>
 
-    @if (memberTempPassword is not null)
-    {
-        <div class="alert info">
-            <b>Temporary password for @memberTempPasswordFor</b>, shown once. The user must change it at first sign-in.
-            <div class="secret" style="margin-top:8px">@memberTempPassword</div>
-            <button class="btn btn-sm" style="margin-top:8px" type="button" @onclick="() => memberTempPassword = null">Dismiss</button>
-        </div>
-    }
+    <TempPasswordBanner RecipientEmail="@memberTempPasswordFor"
+                        Password="@memberTempPassword"
+                        TemplateKey="@EmailTemplateKeys.UserWelcomeCredentials"
+                        WorkspaceName="@memberTempWorkspaceName"
+                        AssignedRole="@memberTempRole"
+                        Actor="Me"
+                        UsePlatformSmtp="true"
+                        OnDismiss="() => memberTempPassword = null" />
 
     <div class="toolbar" style="gap:10px;flex-wrap:wrap">
         <input type="search" style="flex:1;min-width:220px" placeholder="Search by name, slug, or contact email..." @bind="searchQuery" @bind:event="oninput" />
@@ -422,6 +423,7 @@
     private List<WorkspaceMemberInfo> currentMembers = [];
     private string newMemberEmail = "", newMemberRole = Roles.Admin;
     private string? memberTempPassword, memberTempPasswordFor;
+    private string memberTempWorkspaceName = "Query Gate", memberTempRole = Roles.Admin;
 
     private Tenant? deletingTenant;
     private string deleteConfirmSlug = "";
@@ -633,6 +635,8 @@
                 {
                     memberTempPassword = res.Value;
                     memberTempPasswordFor = newMemberEmail.Trim();
+                    memberTempWorkspaceName = selectedTenantForMembers.Name;
+                    memberTempRole = newMemberRole;
                 }
                 newMemberEmail = "";
                 currentMembers = await PlatformAdmin.ListWorkspaceMembersAsync(selectedTenantForMembers.Id);

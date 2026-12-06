@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using DbAccessManager.Services.Providers;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
@@ -402,7 +403,8 @@ public sealed class ExecutionService(
     DatabaseProviderFactory providers,
     IDatabaseCache? databaseCache = null,
     IUserStatusCache? userStatusCache = null,
-    MetadataService? metadata = null)
+    MetadataService? metadata = null,
+    NotificationService? notifications = null)
 {
     private sealed class BatchExecutionTracker
     {
@@ -578,7 +580,31 @@ public sealed class ExecutionService(
         if (analysis.HasHardDenial)
         {
             foreach (var d in analysis.ParseErrors.Concat(analysis.HardDenials)) result.Denials.Add(d);
-            return await Deny("Denied", string.Join(" ", result.Denials), analysis);
+            var denialReason = string.Join(" ", result.Denials);
+            if (!isSystem && !database.IsSystemDatabase && notifications is not null)
+            {
+                var sqlPreview = options.SqlText.Length > 400 ? options.SqlText[..400] + "..." : options.SqlText;
+                _ = notifications.NotifyRoleTemplatedAsync(
+                    Roles.Admin,
+                    $"Blocked SQL on {database.Name}",
+                    $"{actor.UserName} triggered a SQL Gate denial on {database.Name}: {denialReason}",
+                    EmailTemplateKeys.SecurityQueryDenied,
+                    new Dictionary<string, string>
+                    {
+                        ["ActorEmail"] = actor.UserName,
+                        ["DatabaseName"] = database.Name,
+                        ["Environment"] = database.Environment,
+                        ["DenialReason"] = denialReason,
+                        ["SqlPreview"] = sqlPreview,
+                        ["ClientIp"] = actor.Ip ?? "-"
+                    },
+                    "/admin/audit",
+                    explicitTenantId: database.TenantId,
+                    broadcastWebhook: false,
+                    cooldownKey: $"sec-deny:{database.TenantId}:{actor.UserId}:{database.Id}",
+                    cooldown: TimeSpan.FromMinutes(5));
+            }
+            return await Deny("Denied", denialReason, analysis);
         }
 
         if (database.IsSystemDatabase && IsSystemDatabaseReadOnlyViolation(analysis))
@@ -827,6 +853,38 @@ public sealed class ExecutionService(
             }
 
             result.AuditId = auditId;
+            if (!isSystem &&
+                !database.IsSystemDatabase &&
+                string.Equals(result.Outcome, "Success", StringComparison.OrdinalIgnoreCase) &&
+                !options.DryRun &&
+                (string.Equals(database.Environment, "Prod", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(database.Environment, "Production", StringComparison.OrdinalIgnoreCase)) &&
+                (analysis.HasMutatingStatements || !analysis.IsReadOnly) &&
+                notifications is not null)
+            {
+                var sqlPreview = options.SqlText.Length > 400 ? options.SqlText[..400] + "..." : options.SqlText;
+                var stmtTypes = string.Join(", ", analysis.StatementTypes);
+                _ = notifications.NotifyRoleTemplatedAsync(
+                    Roles.Admin,
+                    $"Production write on {database.Name}",
+                    $"{actor.UserName} executed {stmtTypes} on {database.Name} ({result.RowsAffected} rows affected).",
+                    EmailTemplateKeys.ProductionWriteExecuted,
+                    new Dictionary<string, string>
+                    {
+                        ["ActorEmail"] = actor.UserName,
+                        ["DatabaseName"] = database.Name,
+                        ["Environment"] = database.Environment,
+                        ["StatementTypes"] = string.IsNullOrWhiteSpace(stmtTypes) ? "Write/DDL" : stmtTypes,
+                        ["RowsAffected"] = result.RowsAffected.ToString(),
+                        ["DurationMs"] = result.DurationMs.ToString(),
+                        ["SqlPreview"] = sqlPreview
+                    },
+                    "/admin/audit",
+                    explicitTenantId: database.TenantId,
+                    broadcastWebhook: false,
+                    cooldownKey: $"prod-write:{database.TenantId}:{actor.UserId}:{database.Id}",
+                    cooldown: TimeSpan.FromMinutes(5));
+            }
             return result;
         }
         finally

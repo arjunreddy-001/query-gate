@@ -664,8 +664,28 @@ window.dbam = (function () {
     },
     copy: (text) =>
       navigator.clipboard
-        ? navigator.clipboard.writeText(text)
+        ? navigator.clipboard.writeText(text).catch(() => {})
         : Promise.resolve(),
+    insertTemplateToken: function (targetId, tokenLiteral) {
+      const el = targetId ? document.getElementById(targetId) : null;
+      if (!el || typeof el.value !== "string") return false;
+      const start =
+        typeof el.selectionStart === "number"
+          ? el.selectionStart
+          : el.value.length;
+      const end =
+        typeof el.selectionEnd === "number" ? el.selectionEnd : start;
+      const before = el.value.slice(0, start);
+      const after = el.value.slice(end);
+      el.value = before + tokenLiteral + after;
+      const nextPos = start + tokenLiteral.length;
+      el.focus();
+      if (typeof el.setSelectionRange === "function") {
+        el.setSelectionRange(nextPos, nextPos);
+      }
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    },
     submitForm: (id) => document.getElementById(id)?.submit(),
     triggerFileInput: (id) => document.getElementById(id)?.click(),
     openSqlFile: async function (tabId) {

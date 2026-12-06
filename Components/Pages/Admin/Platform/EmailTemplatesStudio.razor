@@ -1,0 +1,783 @@
+@inherits PageBase
+@using DbAccessManager.Services.Email
+@inject EmailTemplateService TemplateSvc
+@inject NotificationService Notifications
+@inject SettingsService Cfg
+@inject CryptoService Crypto
+@inject IConfiguration Config
+
+@if (!ready)
+{
+    <div class="card"><div class="empty"><span class="spinner"></span><div>Loading email templates...</div></div></div>
+}
+else
+{
+    @if (!smtpConfigured)
+    {
+        <div class="alert warn" style="margin-bottom:14px;justify-content:space-between;flex-wrap:wrap;gap:10px">
+            <span style="display:inline-flex;align-items:center;gap:8px">
+                <Icon Name="alert" />
+                <span>No Platform fallback SMTP server is configured yet. You can customize and preview templates here, or configure SMTP to send test emails.</span>
+            </span>
+            @if (OnConfigureSmtp.HasDelegate)
+            {
+                <button type="button" class="btn btn-sm" @onclick="() => OnConfigureSmtp.InvokeAsync()">
+                    <Icon Name="cog" />Configure Platform SMTP
+                </button>
+            }
+            else
+            {
+                <a class="btn btn-sm" href="/platform/settings?tab=smtp"><Icon Name="cog" />Configure Platform SMTP</a>
+            }
+        </div>
+    }
+
+    <div class="email-studio-toolbar">
+        <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+            <span class="small muted">
+                @templates.Count templates (@templates.Count(t => t.IsEnabled) active, @templates.Count(IsTemplateCustomized) customized)
+            </span>
+            @if (selected is not null && IsDirty)
+            {
+                <span class="badge warn">Unsaved changes</span>
+            }
+        </div>
+        <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+            <div class="row-inline" style="gap:4px" role="group" aria-label="Studio view layout">
+                <button type="button" class="btn btn-sm @(layoutMode == "split" ? "btn-primary" : "")" @onclick='() => layoutMode = "split"' title="Show editor and live preview side by side on wide screens">
+                    <Icon Name="columns" />Split
+                </button>
+                <button type="button" class="btn btn-sm @(layoutMode == "editor" ? "btn-primary" : "")" @onclick='() => layoutMode = "editor"'>
+                    <Icon Name="edit" />Editor
+                </button>
+                <button type="button" class="btn btn-sm @(layoutMode == "preview" ? "btn-primary" : "")" @onclick='() => layoutMode = "preview"'>
+                    <Icon Name="eye" />Preview
+                </button>
+            </div>
+            @if (selected is not null)
+            {
+                <button class="btn btn-sm" type="button" disabled="@(saving || (!IsCustomized && !IsDirty))" @onclick="() => confirmingReset = true" title="Restore the built-in Query Gate default template">
+                    <Icon Name="refresh" />Reset default
+                </button>
+                <button class="btn btn-sm btn-primary" type="button" disabled="@(saving || !IsDirty)" @onclick="SaveAsync">
+                    <Icon Name="save" />@(saving ? "Saving..." : "Save template")
+                </button>
+            }
+        </div>
+    </div>
+
+    <div class="email-studio-grid">
+        <div class="card email-studio-list">
+            <div class="card-pad stack" style="gap:8px;border-bottom:1px solid var(--line)">
+                <input type="search" placeholder="Search name, key, or description..." @bind="searchQuery" @bind:event="oninput" />
+                <div class="grid g2" style="gap:6px">
+                    <select @bind="categoryFilter" aria-label="Filter by category">
+                        <option value="All">All categories (@templates.Count)</option>
+                        @foreach (var cat in EmailTemplateDefaults.Categories)
+                        {
+                            var count = templates.Count(t => string.Equals(t.Category, cat, StringComparison.OrdinalIgnoreCase));
+                            <option value="@cat">@cat (@count)</option>
+                        }
+                    </select>
+                    <select @bind="statusFilter" aria-label="Filter by status">
+                        <option value="All">All statuses</option>
+                        <option value="Enabled">Enabled only</option>
+                        <option value="Disabled">Disabled only</option>
+                        <option value="Custom">Customized only</option>
+                    </select>
+                </div>
+            </div>
+            <div class="email-template-items">
+                @foreach (var tpl in FilteredTemplates)
+                {
+                    var active = selected?.TemplateKey == tpl.TemplateKey;
+                    <button type="button"
+                            class="email-template-item @(active ? "active" : "")"
+                            @onclick="() => RequestSelectTemplate(tpl)">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%">
+                            <b style="font-size:12.5px;text-align:left">@tpl.DisplayName</b>
+                            <span class="row-inline" style="gap:4px;flex-shrink:0">
+                                @if (IsTemplateCustomized(tpl))
+                                {
+                                    <span class="badge info" style="font-size:10px">Custom</span>
+                                }
+                                <span class="badge @(tpl.IsEnabled ? "ok" : "warn")" style="font-size:10px">@(tpl.IsEnabled ? "On" : "Off")</span>
+                            </span>
+                        </div>
+                        <div class="small muted" style="text-align:left;margin-top:2px">@tpl.Category · <code>@tpl.TemplateKey</code></div>
+                    </button>
+                }
+                @if (FilteredTemplates.Count == 0)
+                {
+                    <div class="empty small muted">No matching templates.</div>
+                }
+            </div>
+        </div>
+
+        @if (selected is not null)
+        {
+            <div class="email-studio-workspace @(layoutMode == "split" ? "split" : "")">
+                @if (layoutMode != "preview")
+                {
+                    <div class="card">
+                        <div class="card-head cache-head">
+                            <div>
+                                <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+                                    <h3 style="margin:0">@selected.DisplayName</h3>
+                                    @if (IsCustomized)
+                                    {
+                                        <span class="badge info">Customized</span>
+                                    }
+                                    else
+                                    {
+                                        <span class="badge">Built-in default</span>
+                                    }
+                                    @if (IsDirty)
+                                    {
+                                        <span class="badge warn">Unsaved</span>
+                                    }
+                                </div>
+                                <span class="small muted">@selected.Description</span>
+                                @if (IsCustomized && selected.UpdatedAt != default)
+                                {
+                                    <div class="small faint" style="margin-top:2px">
+                                        Last updated @Local(selected.UpdatedAt) (@Ago(selected.UpdatedAt))@(string.IsNullOrWhiteSpace(selected.UpdatedBy) ? "" : $" by {selected.UpdatedBy}")
+                                    </div>
+                                }
+                            </div>
+                            <div class="row-inline" style="gap:10px;flex-wrap:wrap">
+                                <label class="check" title="Enable or disable outbound email delivery for this event">
+                                    <input type="checkbox" @bind="selected.IsEnabled" @bind:after="NotifyDirtyStateChanged" />
+                                    <span>Email enabled</span>
+                                </label>
+                                <label class="check" title="Switch between guided branded fields and raw HTML source">
+                                    <input type="checkbox" @bind="selected.UseCustomHtml" @bind:after="OnToggleCustomHtml" />
+                                    <span>Raw HTML mode</span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="card-pad stack" style="gap:12px">
+                            <div class="grid g2" style="gap:10px">
+                                <div class="field">
+                                    <label>Subject Template</label>
+                                    <input id="tpl-subject"
+                                           type="text"
+                                           @bind="selected.SubjectTemplate"
+                                           @bind:event="oninput"
+                                           @bind:after="OnTemplateEdited"
+                                           @onfocus='() => lastFocusedFieldId = "tpl-subject"' />
+                                </div>
+                                <div class="field">
+                                    <label>Preheader Text (inbox snippet, optional)</label>
+                                    <input id="tpl-preheader"
+                                           type="text"
+                                           @bind="selected.PreheaderTemplate"
+                                           @bind:event="oninput"
+                                           @bind:after="OnTemplateEdited"
+                                           @onfocus='() => lastFocusedFieldId = "tpl-preheader"' />
+                                </div>
+                            </div>
+
+                            @if (!selected.UseCustomHtml)
+                            {
+                                <div class="grid g3" style="gap:10px">
+                                    <div class="field">
+                                        <label>Status Badge Text</label>
+                                        <input id="tpl-badge-text"
+                                               type="text"
+                                               @bind="selected.BadgeText"
+                                               @bind:event="oninput"
+                                               @bind:after="OnTemplateEdited"
+                                               @onfocus='() => lastFocusedFieldId = "tpl-badge-text"'
+                                               placeholder="e.g. APPROVED" />
+                                    </div>
+                                    <div class="field">
+                                        <label>Badge Tone</label>
+                                        <select @bind="selected.BadgeTone" @bind:after="OnTemplateEdited">
+                                            @foreach (var tone in EmailTemplateDefaults.BadgeTones)
+                                            {
+                                                <option value="@tone">@tone</option>
+                                            }
+                                        </select>
+                                    </div>
+                                    <div class="field">
+                                        <label>Primary CTA Button Label</label>
+                                        <input id="tpl-cta-label"
+                                               type="text"
+                                               @bind="selected.CtaLabel"
+                                               @bind:event="oninput"
+                                               @bind:after="OnTemplateEdited"
+                                               @onfocus='() => lastFocusedFieldId = "tpl-cta-label"'
+                                               placeholder="Leave blank to hide CTA" />
+                                    </div>
+                                </div>
+
+                                <div class="grid g2" style="gap:10px">
+                                    <div class="field">
+                                        <label>Headline</label>
+                                        <input id="tpl-headline"
+                                               type="text"
+                                               @bind="selected.HeadlineTemplate"
+                                               @bind:event="oninput"
+                                               @bind:after="OnTemplateEdited"
+                                               @onfocus='() => lastFocusedFieldId = "tpl-headline"' />
+                                    </div>
+                                    <div class="field">
+                                        <label>CTA Destination URL</label>
+                                        <input id="tpl-cta-url"
+                                               type="text"
+                                               @bind="selected.CtaUrlTemplate"
+                                               @bind:event="oninput"
+                                               @bind:after="OnTemplateEdited"
+                                               @onfocus='() => lastFocusedFieldId = "tpl-cta-url"'
+                                               placeholder="{{ActionUrl}} or /access" />
+                                    </div>
+                                </div>
+
+                                <div class="field">
+                                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                        <label for="tpl-body" style="margin:0">Guided Body Content</label>
+                                        <span class="small faint">Supports <code>**bold**</code>, <code>[details]...[/details]</code>, <code>[code]...[/code]</code>, and <code>[secret]...[/secret]</code>.</span>
+                                    </div>
+                                    <textarea id="tpl-body"
+                                              rows="9"
+                                              style="font-family:var(--mono);font-size:12px"
+                                              @bind="selected.BodyTemplate"
+                                              @bind:event="oninput"
+                                              @bind:after="OnTemplateEdited"
+                                              @onfocus='() => lastFocusedFieldId = "tpl-body"'></textarea>
+                                </div>
+
+                                <div class="field">
+                                    <label>Footer Governance Note (optional)</label>
+                                    <input id="tpl-footer"
+                                           type="text"
+                                           @bind="selected.FooterNote"
+                                           @bind:event="oninput"
+                                           @bind:after="OnTemplateEdited"
+                                           @onfocus='() => lastFocusedFieldId = "tpl-footer"' />
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="row-inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+                                    <span class="small muted">Editing raw HTML overrides the guided Query Gate card layout. Tokens like <code>{{UserEmail}}</code> are HTML-encoded automatically.</span>
+                                    <button type="button" class="btn btn-sm" @onclick="PopulateRawHtmlFromGuided">
+                                        <Icon Name="code" />Populate from Guided HTML
+                                    </button>
+                                </div>
+                                <div class="field">
+                                    <label for="tpl-custom-html">Custom HTML Body</label>
+                                    <textarea id="tpl-custom-html"
+                                              rows="14"
+                                              style="font-family:var(--mono);font-size:12px"
+                                              @bind="selected.CustomHtmlBody"
+                                              @bind:event="oninput"
+                                              @bind:after="OnTemplateEdited"
+                                              @onfocus='() => lastFocusedFieldId = "tpl-custom-html"'></textarea>
+                                </div>
+                            }
+
+                            <div class="field">
+                                <label for="tpl-plain">Plain-Text Body Override (optional, leave blank to auto-generate)</label>
+                                <textarea id="tpl-plain"
+                                          rows="3"
+                                          style="font-family:var(--mono);font-size:12px"
+                                          @bind="selected.PlainTextTemplate"
+                                          @bind:event="oninput"
+                                          @bind:after="OnTemplateEdited"
+                                          @onfocus='() => lastFocusedFieldId = "tpl-plain"'
+                                          placeholder="Auto-generated from body content when left blank"></textarea>
+                            </div>
+
+                            @if (currentVariables.Count > 0)
+                            {
+                                <div class="field">
+                                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                                        <label style="margin:0">Available Variables (click to insert at cursor and copy)</label>
+                                        <button type="button" class="btn btn-sm" @onclick="() => showVariableDetails = !showVariableDetails">
+                                            <Icon Name="info" />@(showVariableDetails ? "Hide variable guide" : "Show variable guide")
+                                        </button>
+                                    </div>
+                                    <div class="token-chip-list">
+                                        @foreach (var v in currentVariables)
+                                        {
+                                            var tokenLiteral = "{{" + v.Token + "}}";
+                                            <button type="button"
+                                                    class="token-chip"
+                                                    title="@($"{v.Description} (click to insert and copy)")"
+                                                    @onclick="() => InsertTokenAsync(v.Token)">
+                                                <code>@tokenLiteral</code>
+                                            </button>
+                                        }
+                                    </div>
+                                    @if (showVariableDetails)
+                                    {
+                                        var sampleMap = EmailTemplateDefaults.Find(selected.TemplateKey)?.SampleTokens;
+                                        <div class="email-var-table">
+                                            <table>
+                                                <thead>
+                                                    <tr>
+                                                        <th>Token</th>
+                                                        <th>Description</th>
+                                                        <th>Sample Preview Value</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @foreach (var v in currentVariables)
+                                                    {
+                                                        var sampleVal = sampleMap is not null && sampleMap.TryGetValue(v.Token, out var sv) ? sv : "-";
+                                                        <tr>
+                                                            <td><code>@("{{" + v.Token + "}}")</code></td>
+                                                            <td>@v.Description</td>
+                                                            <td class="muted">@sampleVal</td>
+                                                        </tr>
+                                                    }
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (layoutMode != "editor")
+                {
+                    <div class="card email-preview-card">
+                        <div class="card-head cache-head">
+                            <div style="min-width:0">
+                                <h3 style="margin:0">Live Preview & Test Delivery</h3>
+                                @if (renderedPreview is not null)
+                                {
+                                    <div class="small muted" style="margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@renderedPreview.Subject">
+                                        <b>Subject:</b> @renderedPreview.Subject
+                                    </div>
+                                }
+                            </div>
+                            <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                                <button type="button" class="btn btn-sm @(previewMode == "desktop" ? "btn-primary" : "")" @onclick='() => previewMode = "desktop"'>Desktop</button>
+                                <button type="button" class="btn btn-sm @(previewMode == "mobile" ? "btn-primary" : "")" @onclick='() => previewMode = "mobile"'>Mobile</button>
+                                <button type="button" class="btn btn-sm @(previewMode == "text" ? "btn-primary" : "")" @onclick='() => previewMode = "text"'>Plain Text</button>
+                                @if (renderedPreview is not null)
+                                {
+                                    <button type="button" class="btn btn-sm" @onclick="CopyRenderedHtmlAsync" title="Copy rendered HTML">
+                                        <Icon Name="copy" />Copy HTML
+                                    </button>
+                                    <button type="button" class="btn btn-sm" @onclick="DownloadRenderedHtmlAsync" title="Download rendered HTML">
+                                        <Icon Name="download" />Export
+                                    </button>
+                                }
+                            </div>
+                        </div>
+
+                        <div class="card-pad stack" style="gap:12px">
+                            @if (!selected.IsEnabled)
+                            {
+                                <div class="alert warn small">
+                                    <Icon Name="alert" />
+                                    <span>This template is currently disabled. Outbound emails for this event are suppressed until re-enabled.</span>
+                                </div>
+                            }
+
+                            <div class="email-test-bar">
+                                <input type="email" style="flex:1;min-width:190px" placeholder="recipient@company.com" @bind="testRecipient" />
+                                @if (UserName.Contains('@'))
+                                {
+                                    <button type="button" class="btn btn-sm" disabled="@(testing || !smtpConfigured)" @onclick="SendTestToMyselfAsync">
+                                        <Icon Name="mail" />Send to myself
+                                    </button>
+                                }
+                                <button type="button" class="btn btn-sm btn-primary" disabled="@(testing || !smtpConfigured || string.IsNullOrWhiteSpace(testRecipient))" @onclick="SendTestEmailAsync">
+                                    <Icon Name="send" />@(testing ? "Sending..." : "Send test email")
+                                </button>
+                            </div>
+
+                            @if (renderedPreview is not null)
+                            {
+                                if (previewMode == "text")
+                                {
+                                    <pre class="email-plain-preview">@renderedPreview.PlainTextBody</pre>
+                                }
+                                else
+                                {
+                                    <div class="email-preview-stage">
+                                        <iframe title="Email template preview"
+                                                class="email-preview-frame @(previewMode == "mobile" ? "mobile" : "")"
+                                                srcdoc="@renderedPreview.HtmlBody"
+                                                sandbox=""></iframe>
+                                    </div>
+                                }
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+<ConfirmDialog IsOpen="@confirmingReset"
+               Title="@($"Reset '{selected?.DisplayName}' to default?")"
+               Message="This discards any custom edits saved for this template and restores the built-in Query Gate layout and copy."
+               ConfirmText="Reset Template"
+               IsDanger="true"
+               OnConfirm="ConfirmResetAsync"
+               OnCancel="() => confirmingReset = false" />
+
+<ConfirmDialog IsOpen="@confirmingDiscard"
+               Title="Discard unsaved template changes?"
+               Message="@($"You have unsaved edits to '{selected?.DisplayName}'. Switching templates will discard them.")"
+               ConfirmText="Discard Changes"
+               IsDanger="true"
+               OnConfirm="ConfirmDiscardAndSwitchAsync"
+               OnCancel="CancelDiscardSwitch" />
+
+@code {
+    [Parameter] public EventCallback OnConfigureSmtp { get; set; }
+    [Parameter] public EventCallback OnTemplatesChanged { get; set; }
+    [Parameter] public EventCallback<bool> OnDirtyChanged { get; set; }
+
+    private List<EmailTemplate> templates = [];
+    private EmailTemplate? selected;
+    private EmailTemplate? baseline;
+    private EmailTemplate? pendingSelection;
+    private IReadOnlyList<EmailTokenInfo> currentVariables = [];
+    private RenderedEmail? renderedPreview;
+    private bool ready, saving, testing, smtpConfigured, confirmingReset, confirmingDiscard, showVariableDetails, lastReportedDirty;
+    private string searchQuery = "", categoryFilter = "All", statusFilter = "All", previewMode = "desktop", layoutMode = "split", testRecipient = "";
+    private string lastFocusedFieldId = "tpl-body";
+    private string? effectiveBaseUrl;
+
+    private bool IsCustomized => selected is not null && IsTemplateCustomized(selected);
+
+    private static bool IsTemplateCustomized(EmailTemplate tpl)
+    {
+        if (!string.IsNullOrWhiteSpace(tpl.UpdatedBy)) return true;
+        var def = EmailTemplateDefaults.Find(tpl.TemplateKey)?.Blueprint;
+        return def is not null && !AreTemplatesEqual(tpl, def);
+    }
+
+    private bool IsDirty => selected is not null && baseline is not null && !AreTemplatesEqual(selected, baseline);
+
+    private static bool AreTemplatesEqual(EmailTemplate a, EmailTemplate b) =>
+        a.IsEnabled == b.IsEnabled &&
+        a.UseCustomHtml == b.UseCustomHtml &&
+        string.Equals(a.SubjectTemplate, b.SubjectTemplate, StringComparison.Ordinal) &&
+        string.Equals(a.PreheaderTemplate ?? "", b.PreheaderTemplate ?? "", StringComparison.Ordinal) &&
+        string.Equals(a.BadgeText ?? "", b.BadgeText ?? "", StringComparison.Ordinal) &&
+        string.Equals(a.BadgeTone, b.BadgeTone, StringComparison.Ordinal) &&
+        string.Equals(a.HeadlineTemplate, b.HeadlineTemplate, StringComparison.Ordinal) &&
+        string.Equals(a.BodyTemplate, b.BodyTemplate, StringComparison.Ordinal) &&
+        string.Equals(a.CtaLabel ?? "", b.CtaLabel ?? "", StringComparison.Ordinal) &&
+        string.Equals(a.CtaUrlTemplate ?? "", b.CtaUrlTemplate ?? "", StringComparison.Ordinal) &&
+        string.Equals(a.FooterNote ?? "", b.FooterNote ?? "", StringComparison.Ordinal) &&
+        string.Equals(a.CustomHtmlBody ?? "", b.CustomHtmlBody ?? "", StringComparison.Ordinal) &&
+        string.Equals(a.PlainTextTemplate ?? "", b.PlainTextTemplate ?? "", StringComparison.Ordinal);
+
+    private List<EmailTemplate> FilteredTemplates => templates.Where(t =>
+    {
+        if (categoryFilter != "All" && !string.Equals(t.Category, categoryFilter, StringComparison.OrdinalIgnoreCase))
+            return false;
+        if (statusFilter == "Enabled" && !t.IsEnabled)
+            return false;
+        if (statusFilter == "Disabled" && t.IsEnabled)
+            return false;
+        if (statusFilter == "Custom" && !IsTemplateCustomized(t))
+            return false;
+        if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            var q = searchQuery.Trim();
+            return t.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || t.TemplateKey.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || t.Description.Contains(q, StringComparison.OrdinalIgnoreCase);
+        }
+        return true;
+    }).ToList();
+
+    protected override async Task OnLoadAsync()
+    {
+        if (string.IsNullOrWhiteSpace(testRecipient) && UserName.Contains('@'))
+        {
+            testRecipient = UserName;
+        }
+
+        await RefreshEnvironmentStateAsync();
+
+        templates = await TemplateSvc.ListAllAsync();
+        if (templates.Count > 0)
+        {
+            SelectTemplate(templates[0]);
+        }
+        ready = true;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (ready)
+        {
+            await RefreshEnvironmentStateAsync();
+        }
+    }
+
+    private async Task RefreshEnvironmentStateAsync()
+    {
+        var platformSmtp = await Cfg.GetPlatformSmtpConfigAsync(Crypto, Config);
+        var fallbackSmtp = await Cfg.GetSmtpConfigAsync(Crypto, Config);
+        smtpConfigured = platformSmtp.IsConfigured || fallbackSmtp.IsConfigured;
+
+        var platformUrl = await Cfg.GetPlatformAsync("Platform:PublicBaseUrl");
+        if (!string.IsNullOrWhiteSpace(platformUrl))
+        {
+            effectiveBaseUrl = platformUrl.Trim().TrimEnd('/');
+        }
+        else
+        {
+            var cfgUrl = Config["App:BaseUrl"];
+            effectiveBaseUrl = string.IsNullOrWhiteSpace(cfgUrl) ? Nav.BaseUri : cfgUrl.Trim().TrimEnd('/');
+        }
+    }
+
+    private void RequestSelectTemplate(EmailTemplate tpl)
+    {
+        if (selected?.TemplateKey == tpl.TemplateKey) return;
+        if (IsDirty)
+        {
+            pendingSelection = tpl;
+            confirmingDiscard = true;
+            return;
+        }
+        SelectTemplate(tpl);
+    }
+
+    private async Task ConfirmDiscardAndSwitchAsync()
+    {
+        confirmingDiscard = false;
+        var next = pendingSelection;
+        pendingSelection = null;
+        if (next is not null)
+        {
+            SelectTemplate(next);
+            await NotifyDirtyStateChanged();
+        }
+    }
+
+    private void CancelDiscardSwitch()
+    {
+        confirmingDiscard = false;
+        pendingSelection = null;
+    }
+
+    private void SelectTemplate(EmailTemplate tpl)
+    {
+        baseline = EmailTemplateDefaults.Clone(tpl);
+        selected = EmailTemplateDefaults.Clone(tpl);
+        lastFocusedFieldId = selected.UseCustomHtml ? "tpl-custom-html" : "tpl-body";
+        currentVariables = EmailTemplateDefaults.Find(tpl.TemplateKey)?.Variables ?? [];
+        RefreshPreview();
+        _ = NotifyDirtyStateChanged();
+    }
+
+    private async Task OnTemplateEdited()
+    {
+        RefreshPreview();
+        await NotifyDirtyStateChanged();
+    }
+
+    private void RefreshPreview()
+    {
+        if (selected is null) return;
+        renderedPreview = TemplateSvc.RenderPreview(selected, appBaseUrl: effectiveBaseUrl ?? Nav.BaseUri);
+    }
+
+    private async Task OnToggleCustomHtml()
+    {
+        if (selected is null) return;
+        lastFocusedFieldId = selected.UseCustomHtml ? "tpl-custom-html" : "tpl-body";
+        if (selected.UseCustomHtml && string.IsNullOrWhiteSpace(selected.CustomHtmlBody))
+        {
+            PopulateRawHtmlFromGuided();
+        }
+        else
+        {
+            RefreshPreview();
+        }
+        await NotifyDirtyStateChanged();
+    }
+
+    private void PopulateRawHtmlFromGuided()
+    {
+        if (selected is null) return;
+        var def = EmailTemplateDefaults.Find(selected.TemplateKey);
+        var identityTokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (def is not null)
+        {
+            foreach (var v in def.Variables)
+            {
+                identityTokens[v.Token] = "{{" + v.Token + "}}";
+            }
+        }
+        identityTokens["WorkspaceName"] = "{{WorkspaceName}}";
+        identityTokens["AppUrl"] = "{{AppUrl}}";
+        identityTokens["ActionUrl"] = "{{ActionUrl}}";
+        identityTokens["TimestampUtc"] = "{{TimestampUtc}}";
+
+        selected.CustomHtmlBody = EmailTemplateRenderer.RenderGuidedHtml(selected, identityTokens);
+        RefreshPreview();
+        Say("Generated raw HTML from guided fields.");
+    }
+
+    private async Task InsertTokenAsync(string token)
+    {
+        var literal = "{{" + token + "}}";
+        try
+        {
+            await JS.InvokeVoidAsync("dbam.copy", literal);
+        }
+        catch
+        {
+            // Clipboard permission may be restricted on non-HTTPS origins.
+        }
+
+        if (selected is not null)
+        {
+            var fallbackId = selected.UseCustomHtml ? "tpl-custom-html" : "tpl-body";
+            var targetId = string.IsNullOrWhiteSpace(lastFocusedFieldId) ? fallbackId : lastFocusedFieldId;
+            if (selected.UseCustomHtml && targetId is not ("tpl-subject" or "tpl-preheader" or "tpl-custom-html" or "tpl-plain"))
+            {
+                targetId = "tpl-custom-html";
+            }
+            else if (!selected.UseCustomHtml && targetId == "tpl-custom-html")
+            {
+                targetId = "tpl-body";
+            }
+
+            var inserted = false;
+            try
+            {
+                inserted = await JS.InvokeAsync<bool>("dbam.insertTemplateToken", targetId, literal);
+            }
+            catch
+            {
+                inserted = false;
+            }
+
+            if (!inserted)
+            {
+                if (selected.UseCustomHtml)
+                {
+                    selected.CustomHtmlBody = (selected.CustomHtmlBody ?? "") + literal;
+                }
+                else
+                {
+                    selected.BodyTemplate = (selected.BodyTemplate ?? "") + " " + literal;
+                }
+                RefreshPreview();
+                await NotifyDirtyStateChanged();
+            }
+        }
+        Say($"Inserted & copied {literal}.");
+    }
+
+    private async Task SaveAsync()
+    {
+        if (selected is null || saving) return;
+        saving = true;
+        try
+        {
+            var res = await TemplateSvc.SaveAsync(Me, selected);
+            Say(res, $"Saved '{selected.DisplayName}'.");
+            if (res.Ok)
+            {
+                var key = selected.TemplateKey;
+                templates = await TemplateSvc.ListAllAsync();
+                var updated = templates.FirstOrDefault(t => t.TemplateKey == key);
+                if (updated is not null) SelectTemplate(updated);
+                if (OnTemplatesChanged.HasDelegate)
+                {
+                    await OnTemplatesChanged.InvokeAsync();
+                }
+            }
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    private async Task ConfirmResetAsync()
+    {
+        confirmingReset = false;
+        if (selected is null) return;
+        var key = selected.TemplateKey;
+        var res = await TemplateSvc.ResetToDefaultAsync(Me, key);
+        Say(res, "Template reset to Query Gate default.");
+        if (res.Ok)
+        {
+            templates = await TemplateSvc.ListAllAsync();
+            var resetTpl = templates.FirstOrDefault(t => t.TemplateKey == key);
+            if (resetTpl is not null) SelectTemplate(resetTpl);
+            if (OnTemplatesChanged.HasDelegate)
+            {
+                await OnTemplatesChanged.InvokeAsync();
+            }
+        }
+    }
+
+    private async Task SendTestToMyselfAsync()
+    {
+        if (!UserName.Contains('@')) return;
+        testRecipient = UserName;
+        await SendTestEmailAsync();
+    }
+
+    private async Task SendTestEmailAsync()
+    {
+        if (selected is null || string.IsNullOrWhiteSpace(testRecipient) || testing) return;
+        testing = true;
+        try
+        {
+            var res = await Notifications.SendTemplateTestEmailAsync(testRecipient.Trim(), selected, appBaseUrl: effectiveBaseUrl ?? Nav.BaseUri);
+            Say(res, res.Value ?? "Test email sent.");
+        }
+        finally
+        {
+            testing = false;
+        }
+    }
+
+    private async Task CopyRenderedHtmlAsync()
+    {
+        if (renderedPreview is null) return;
+        try
+        {
+            await JS.InvokeVoidAsync("dbam.copy", renderedPreview.HtmlBody);
+            Say("Rendered HTML copied to clipboard.");
+        }
+        catch
+        {
+            Say("Could not access clipboard in this browser.", true);
+        }
+    }
+
+    private async Task DownloadRenderedHtmlAsync()
+    {
+        if (renderedPreview is null || selected is null) return;
+        await DownloadFileAsync($"{selected.TemplateKey}.html", renderedPreview.HtmlBody, "text/html;charset=utf-8");
+    }
+
+    private async Task NotifyDirtyStateChanged()
+    {
+        var dirty = IsDirty;
+        if (dirty != lastReportedDirty)
+        {
+            lastReportedDirty = dirty;
+            if (OnDirtyChanged.HasDelegate)
+            {
+                await OnDirtyChanged.InvokeAsync(dirty);
+            }
+        }
+    }
+}

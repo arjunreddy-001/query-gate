@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -15,7 +16,8 @@ public sealed class AccessConfigurationService(
     ILogger<AccessConfigurationService>? logger = null,
     AppLogService? appLog = null,
     PermissionService? permissionService = null,
-    IMemoryCache? cache = null)
+    IMemoryCache? cache = null,
+    NotificationService? notifications = null)
 {
     public const string CapabilityClaim = "querygate:capability";
     public const string AuditCapability = "audit";
@@ -514,6 +516,30 @@ public sealed class AccessConfigurationService(
             await audit.TryWriteAsync(actor, "Permission", "GrantsSaved", "Success",
                 $"Applied grants for {subjectKind} {subjectId} on {targetDb.Name} (scopes: {scopeSummary}): +{addedCount}, ~{updatedCount}, -{removedCount}",
                 databaseId, targetDb.Name);
+
+            if (cleanUserId != null && notifications != null && (addedCount + updatedCount + removedCount) > 0)
+            {
+                var permSummary = finalCodes.Count > 0 ? string.Join(", ", finalCodes) : "None (revoked)";
+                await notifications.NotifyTemplatedAsync(
+                    cleanUserId,
+                    $"Permissions updated on {targetDb.Name}",
+                    $"{actor?.UserName ?? "Administrator"} updated your permissions on {targetDb.Name} (+{addedCount}, ~{updatedCount}, -{removedCount}).",
+                    EmailTemplateKeys.DirectAccessChanged,
+                    new Dictionary<string, string>
+                    {
+                        ["ActorEmail"] = actor?.UserName ?? "Administrator",
+                        ["DatabaseName"] = targetDb.Name,
+                        ["Environment"] = targetDb.Environment,
+                        ["Effect"] = effect.ToString(),
+                        ["Permissions"] = permSummary,
+                        ["Scopes"] = scopeSummary,
+                        ["ExpiresAt"] = endsAt?.ToString("yyyy-MM-dd HH:mm:ss'Z'") ?? "Never",
+                        ["ChangeSummary"] = $"+{addedCount} added, ~{updatedCount} updated, -{removedCount} removed"
+                    },
+                    "/access",
+                    broadcastWebhook: false,
+                    explicitTenantId: grantTenantId);
+            }
 
             return OpResult.Success($"{addedCount}:{updatedCount}:{removedCount}");
         }

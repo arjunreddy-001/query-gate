@@ -1,97 +1,273 @@
 @page "/platform/settings"
 @attribute [Authorize(Roles = Roles.SuperAdmin)]
 @inherits PageBase
+@using DbAccessManager.Services.Email
 @inject SettingsService Cfg
 @inject AuditService AuditSvc
+@inject CryptoService Crypto
+@inject IConfiguration Config
+@inject NotificationService Notifications
+@inject EmailTemplateService TemplateSvc
 
 <PageTitle>Platform Settings · Query Gate</PageTitle>
 
 <div class="page-head">
     <div>
         <h1>Platform Settings</h1>
-        <p>Global maintenance mode, custom domain restrictions, and platform-level governance defaults.</p>
-    </div>
-    <div class="actions">
-        <button class="btn btn-primary" type="button" disabled="@(!ready || saving)" @onclick="SaveAsync">
-            <Icon Name="save" />@(saving ? "Saving..." : "Save Platform Settings")
-        </button>
+        <p>Global maintenance mode, custom domain governance, Platform SMTP fallback, and branded email templates.</p>
     </div>
 </div>
 
 @if (!ready)
 {
-    <div class="empty"><span class="spinner"></span><div>Loading platform settings...</div></div>
+    <div class="stack"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
 }
 else
 {
-    <div class="grid g2" style="align-items:start;gap:16px">
-        <div class="card">
-            <div class="card-head"><h3>Maintenance Mode</h3></div>
-            <div class="card-pad">
-                <p class="muted small" style="margin-bottom:14px">
-                    When enabled, non-SuperAdmin users see a maintenance screen and query execution is paused while SuperAdmins retain full access.
-                </p>
-                <div class="field">
-                    <label>Maintenance Mode Status</label>
-                    <select @bind="maintenanceMode">
-                        <option value="false">Disabled (Normal operation)</option>
-                        <option value="true">Enabled (Maintenance active)</option>
-                    </select>
-                </div>
-                <div class="field">
-                    <label>Maintenance Banner / Screen Message</label>
-                    <textarea rows="3" @bind="maintenanceMessage"></textarea>
-                </div>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-head"><h3>Default Landing Page</h3></div>
-            <div class="card-pad">
-                <p class="muted small" style="margin-bottom:14px">
-                    Choose what visitors see when they open the application URL. Signed-in users always go to their dashboard.
-                </p>
-                <div class="field">
-                    <label>Opening page</label>
-                    <select @bind="defaultLanding">
-                        <option value="">Use deployment setting (Landing__DefaultPage, default home)</option>
-                        <option value="home">Landing / home page</option>
-                        <option value="signin">Sign in page</option>
-                    </select>
-                </div>
-            </div>
-        </div>
-
-        <div class="card">
-            <div class="card-head"><h3>Custom Domain Governance</h3></div>
-            <div class="card-pad">
-                <p class="muted small" style="margin-bottom:14px">
-                    Optionally restrict workspace custom domains to approved corporate or SaaS domain suffixes.
-                </p>
-                <div class="field">
-                    <label>Enforce Domain Suffix Allowlist</label>
-                    <select @bind="enforceAllowlist">
-                        <option value="false">No (Any valid hostname allowed)</option>
-                        <option value="true">Yes (Require matching suffix)</option>
-                    </select>
-                </div>
-                <div class="field">
-                    <label>Allowed Suffixes (comma-separated)</label>
-                    <input type="text" @bind="allowedSuffixes" placeholder=".querygate.io, .corp.example.com" />
-                    <span class="small muted">Example: <code>.company.com, .querygate.local</code></span>
-                </div>
-            </div>
-        </div>
+    <div class="tabs">
+        <button type="button" class="tab @(activeTab == "general" ? "active" : "")" @onclick='() => RequestSwitchTab("general")'>
+            General & Domains
+            <span class="badge @(maintenanceMode == "true" ? "warn" : "ok")">
+                @(maintenanceMode == "true" ? "Maintenance" : "Operational")
+            </span>
+        </button>
+        <button type="button" class="tab @(activeTab == "smtp" ? "active" : "")" @onclick='() => RequestSwitchTab("smtp")'>
+            Platform SMTP
+            <span class="badge @(platformSmtp?.IsConfigured == true ? "ok" : "warn")">
+                @(platformSmtp?.IsConfigured == true ? "Configured" : "Unset")
+            </span>
+        </button>
+        <button type="button" class="tab @(activeTab == "templates" ? "active" : "")" @onclick='() => RequestSwitchTab("templates")'>
+            Email Templates
+            <span class="badge">@($"{templateEnabledCount}/{templateTotalCount} active")</span>
+        </button>
     </div>
+
+    @if (activeTab == "general")
+    {
+        <div class="grid g2" style="align-items:start;gap:16px">
+            <div class="stack" style="gap:16px">
+                <div class="card">
+                    <div class="card-head cache-head">
+                        <h3 style="margin:0">Maintenance Mode</h3>
+                        <span class="badge @(maintenanceMode == "true" ? "warn" : "ok")">
+                            @(maintenanceMode == "true" ? "Active" : "Disabled")
+                        </span>
+                    </div>
+                    <div class="card-pad">
+                        <p class="muted small" style="margin-bottom:14px">
+                            When enabled, non-SuperAdmin users see a maintenance screen and query execution is paused while SuperAdmins retain full access.
+                        </p>
+                        <div class="field">
+                            <label>Maintenance Mode Status</label>
+                            <select @bind="maintenanceMode">
+                                <option value="false">Disabled (Normal operation)</option>
+                                <option value="true">Enabled (Maintenance active)</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label>Maintenance Banner / Screen Message</label>
+                            <textarea rows="3" @bind="maintenanceMessage"></textarea>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head"><h3 style="margin:0">Default Landing Page</h3></div>
+                    <div class="card-pad">
+                        <p class="muted small" style="margin-bottom:14px">
+                            Choose what visitors see when they open the application URL. Signed-in users always go to their dashboard.
+                        </p>
+                        <div class="field">
+                            <label>Opening page</label>
+                            <select @bind="defaultLanding">
+                                <option value="">Use deployment setting (Landing__DefaultPage, default home)</option>
+                                <option value="home">Landing / home page</option>
+                                <option value="signin">Sign in page</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head cache-head">
+                    <h3 style="margin:0">Custom Domain Governance & URLs</h3>
+                    <span class="badge @(enforceAllowlist == "true" ? "ok" : "muted")">
+                        @(enforceAllowlist == "true" ? "Allowlist On" : "Open")
+                    </span>
+                </div>
+                <div class="card-pad">
+                    <p class="muted small" style="margin-bottom:14px">
+                        Restrict workspace custom domains to approved suffixes and configure the public base URL used in outbound emails.
+                    </p>
+                    <div class="field">
+                        <label>Enforce Domain Suffix Allowlist</label>
+                        <select @bind="enforceAllowlist">
+                            <option value="false">No (Any valid hostname allowed)</option>
+                            <option value="true">Yes (Require matching suffix)</option>
+                        </select>
+                    </div>
+                    <div class="field">
+                        <label>Allowed Suffixes (comma-separated)</label>
+                        <input type="text" @bind="allowedSuffixes" placeholder=".querygate.io, .corp.example.com" />
+                        <span class="small muted">Example: <code>.company.com, .querygate.local</code></span>
+                    </div>
+                    <div class="field">
+                        <label>Public Base URL for Email Links (optional)</label>
+                        <input type="url" @bind="publicBaseUrl" placeholder="https://querygate.company.com" />
+                        <span class="small muted">Used when generating clickable action links in background emails and template previews.</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div style="margin-top:16px">
+            <button class="btn btn-primary" type="button" disabled="@saving" @onclick="SaveAsync">
+                <Icon Name="save" />@(saving ? "Saving..." : "Save General & Domain Settings")
+            </button>
+        </div>
+    }
+    else if (activeTab == "smtp")
+    {
+        <div class="grid g2" style="align-items:start;gap:16px">
+            <div class="card">
+                <div class="card-head cache-head">
+                    <div>
+                        <h3 style="margin:0">Platform SMTP (Fallback & Platform Alerts)</h3>
+                        <span class="small muted">Default outbound mailer for Platform control plane and workspaces without custom SMTP.</span>
+                    </div>
+                    <span class="badge @(platformSmtp?.IsConfigured == true ? "ok" : "warn")">@(platformSmtp?.IsConfigured == true ? "Configured" : "Not configured")</span>
+                </div>
+                <div class="card-pad">
+                    <p class="muted small" style="margin-bottom:14px">
+                        Passwords are encrypted at rest with AES-256-GCM. Workspaces with their own Outgoing SMTP server under Admin Settings take precedence over Platform SMTP.
+                    </p>
+                    <div class="field">
+                        <label>SMTP Host</label>
+                        <input type="text" placeholder="e.g. smtp.office365.com, smtp.gmail.com" @bind="smtpHost" />
+                    </div>
+                    <div class="grid g2" style="gap:8px">
+                        <div class="field">
+                            <label>Port</label>
+                            <input type="number" min="1" max="65535" @bind="smtpPort" />
+                        </div>
+                        <div class="field">
+                            <label>Enable SSL/TLS</label>
+                            <select value="@(smtpEnableSsl ? "true" : "false")" @onchange='e => smtpEnableSsl = string.Equals(e.Value?.ToString(), "true", StringComparison.OrdinalIgnoreCase)'>
+                                <option value="true">Yes (SSL/TLS / STARTTLS)</option>
+                                <option value="false">No (Plaintext)</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="grid g2" style="gap:8px">
+                        <div class="field">
+                            <label>Username (optional)</label>
+                            <input type="text" placeholder="user@example.com" @bind="smtpUser" />
+                        </div>
+                        <div class="field">
+                            <label>Password @(platformSmtp?.HasSavedPassword == true ? "(Saved, leave blank to keep)" : "(optional)")</label>
+                            <input type="password" placeholder="@(platformSmtp?.HasSavedPassword == true ? "••••••••" : "Enter SMTP password")" @bind="smtpPassword" />
+                        </div>
+                    </div>
+                    <div class="grid g2" style="gap:8px">
+                        <div class="field">
+                            <label>Sender Address (From)</label>
+                            <input type="email" placeholder="noreply@example.com" @bind="smtpFrom" />
+                        </div>
+                        <div class="field">
+                            <label>Sender Display Name (optional)</label>
+                            <input type="text" placeholder="Query Gate Notifications" @bind="smtpFromName" />
+                        </div>
+                    </div>
+                    <div class="row-inline" style="gap:8px;margin-top:14px;flex-wrap:wrap">
+                        <button class="btn btn-primary" type="button" disabled="@savingSmtp" @onclick="SavePlatformSmtpAsync">
+                            @(savingSmtp ? "Saving..." : "Save Platform SMTP")
+                        </button>
+                        <button class="btn" type="button" @onclick='() => RequestSwitchTab("templates")'>
+                            <Icon Name="mail" />Manage Email Templates
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-head"><h3 style="margin:0">Test Platform Email Delivery</h3></div>
+                <div class="card-pad">
+                    <p class="muted small">Send an immediate test email using Platform SMTP to verify host, credentials, port, and TLS settings.</p>
+                    <div class="field">
+                        <label>Recipient Email Address</label>
+                        <input type="email" placeholder="test-recipient@company.com" @bind="testEmailRecipient" />
+                    </div>
+                    <div class="row-inline" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+                        @if (UserName.Contains('@'))
+                        {
+                            <button class="btn btn-sm" type="button" disabled="@(testingSmtp || platformSmtp?.IsConfigured != true)" @onclick="SendPlatformTestToMyselfAsync">
+                                <Icon Name="mail" />Send to myself
+                            </button>
+                        }
+                        <button class="btn btn-sm btn-primary" type="button" disabled="@(testingSmtp || platformSmtp?.IsConfigured != true)" @onclick="SendPlatformTestEmailAsync">
+                            <Icon Name="send" />@(testingSmtp ? "Sending..." : "Send test email")
+                        </button>
+                    </div>
+                    @if (platformSmtp?.IsConfigured != true)
+                    {
+                        <div class="alert warn small" style="margin-top:14px">
+                            Configure and save your Platform SMTP host on the left before sending a test message.
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+    else if (activeTab == "templates")
+    {
+        <EmailTemplatesStudio OnConfigureSmtp='() => RequestSwitchTab("smtp")'
+                              OnTemplatesChanged="RefreshTemplateSummaryAsync"
+                              OnDirtyChanged="dirty => templatesDirty = dirty" />
+    }
 }
 
+<ConfirmDialog IsOpen="@confirmingLeaveTemplates"
+               Title="Discard unsaved template changes?"
+               Message="You have unsaved edits in Email Templates. Switching tabs will discard them."
+               ConfirmText="Discard & Switch"
+               IsDanger="true"
+               OnConfirm="ConfirmLeaveTemplatesAsync"
+               OnCancel="() => { confirmingLeaveTemplates = false; pendingTab = null; }" />
+
 @code {
-    private bool ready, saving;
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
+
+    private string activeTab = "general";
+    private string? lastAppliedQueryTab, pendingTab;
+    private bool ready, saving, savingSmtp, testingSmtp, templatesDirty, confirmingLeaveTemplates;
+    private int templateTotalCount, templateEnabledCount;
     private string maintenanceMode = "false";
     private string maintenanceMessage = "";
     private string enforceAllowlist = "false";
     private string allowedSuffixes = "";
     private string defaultLanding = "";
+    private string publicBaseUrl = "";
+
+    private SmtpConfig? platformSmtp;
+    private string smtpHost = "", smtpUser = "", smtpPassword = "", smtpFrom = "", smtpFromName = "", testEmailRecipient = "";
+    private int smtpPort = 587;
+    private bool smtpEnableSsl = true;
+
+    protected override void OnParametersSet()
+    {
+        if (!string.Equals(Tab, lastAppliedQueryTab, StringComparison.OrdinalIgnoreCase))
+        {
+            lastAppliedQueryTab = Tab;
+            var normalized = (Tab ?? "").Trim().ToLowerInvariant();
+            if (normalized is "general" or "smtp" or "templates")
+            {
+                activeTab = normalized;
+                templatesDirty = false;
+            }
+        }
+    }
 
     protected override async Task OnLoadAsync()
     {
@@ -100,7 +276,56 @@ else
         enforceAllowlist = await Cfg.GetPlatformAsync("Platform:EnforceDomainAllowlist");
         allowedSuffixes = await Cfg.GetPlatformAsync("Platform:AllowedDomainSuffixes");
         defaultLanding = await Cfg.GetPlatformAsync("Platform:DefaultLandingPage");
+        publicBaseUrl = await Cfg.GetPlatformAsync("Platform:PublicBaseUrl");
+        await LoadPlatformSmtpAsync();
+        await RefreshTemplateSummaryAsync();
         ready = true;
+    }
+
+    private void RequestSwitchTab(string targetTab)
+    {
+        if (activeTab == targetTab) return;
+        if (activeTab == "templates" && templatesDirty)
+        {
+            pendingTab = targetTab;
+            confirmingLeaveTemplates = true;
+            return;
+        }
+        activeTab = targetTab;
+    }
+
+    private void ConfirmLeaveTemplatesAsync()
+    {
+        confirmingLeaveTemplates = false;
+        templatesDirty = false;
+        if (!string.IsNullOrEmpty(pendingTab))
+        {
+            activeTab = pendingTab;
+            pendingTab = null;
+        }
+    }
+
+    private async Task RefreshTemplateSummaryAsync()
+    {
+        var all = await TemplateSvc.ListAllAsync();
+        templateTotalCount = all.Count;
+        templateEnabledCount = all.Count(t => t.IsEnabled);
+    }
+
+    private async Task LoadPlatformSmtpAsync()
+    {
+        platformSmtp = await Cfg.GetPlatformSmtpConfigAsync(Crypto, Config);
+        smtpHost = platformSmtp.Host;
+        smtpPort = platformSmtp.Port;
+        smtpEnableSsl = platformSmtp.EnableSsl;
+        smtpUser = platformSmtp.User ?? "";
+        smtpPassword = "";
+        smtpFrom = platformSmtp.From;
+        smtpFromName = platformSmtp.FromName ?? "";
+        if (string.IsNullOrWhiteSpace(testEmailRecipient) && UserName.Contains('@'))
+        {
+            testEmailRecipient = UserName;
+        }
     }
 
     private async Task SaveAsync()
@@ -115,6 +340,7 @@ else
             await Cfg.SetPlatformAsync("Platform:EnforceDomainAllowlist", enforceAllowlist);
             await Cfg.SetPlatformAsync("Platform:AllowedDomainSuffixes", allowedSuffixes.Trim());
             await Cfg.SetPlatformAsync("Platform:DefaultLandingPage", defaultLanding);
+            await Cfg.SetPlatformAsync("Platform:PublicBaseUrl", publicBaseUrl.Trim().TrimEnd('/'));
 
             await AuditSvc.TryWriteAsync(
                 Me with { TenantId = WellKnownTenants.Platform },
@@ -122,11 +348,64 @@ else
                 "UpdatePlatformSettings",
                 "Success",
                 $"maintenance={maintenanceMode}; enforceDomainAllowlist={enforceAllowlist}; defaultLanding={defaultLanding}");
-            Say("Platform settings saved.");
+            Say("General & domain settings saved.");
         }
         finally
         {
             saving = false;
+        }
+    }
+
+    private async Task SavePlatformSmtpAsync()
+    {
+        if (smtpPort <= 0 || smtpPort > 65535)
+        {
+            Say("Port must be between 1 and 65535.", true);
+            return;
+        }
+        var trimmedFrom = (smtpFrom ?? "").Trim();
+        if (!string.IsNullOrEmpty(trimmedFrom) && !System.Net.Mail.MailAddress.TryCreate(trimmedFrom, out _))
+        {
+            Say("Sender Address (From) must be a valid email address.", true);
+            return;
+        }
+        savingSmtp = true;
+        try
+        {
+            await Cfg.SavePlatformSmtpConfigAsync(Crypto, smtpHost, smtpPort, smtpEnableSsl, smtpUser, smtpPassword, trimmedFrom, smtpFromName);
+            await AuditSvc.TryWriteAsync(Me with { TenantId = WellKnownTenants.Platform }, "Platform", "SmtpConfigured", "Success", $"Host: {smtpHost}:{smtpPort}");
+            await LoadPlatformSmtpAsync();
+            Say("Platform SMTP configuration saved.");
+        }
+        finally
+        {
+            savingSmtp = false;
+        }
+    }
+
+    private async Task SendPlatformTestToMyselfAsync()
+    {
+        if (!UserName.Contains('@')) return;
+        testEmailRecipient = UserName;
+        await SendPlatformTestEmailAsync();
+    }
+
+    private async Task SendPlatformTestEmailAsync()
+    {
+        if (string.IsNullOrWhiteSpace(testEmailRecipient))
+        {
+            Say("Enter a recipient email address.", true);
+            return;
+        }
+        testingSmtp = true;
+        try
+        {
+            var res = await Notifications.SendTestEmailAsync(testEmailRecipient.Trim(), usePlatformSmtp: true, appBaseUrl: Nav.BaseUri);
+            Say(res, res.Value ?? "Test email sent.");
+        }
+        finally
+        {
+            testingSmtp = false;
         }
     }
 }

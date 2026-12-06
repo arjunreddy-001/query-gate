@@ -12,7 +12,7 @@ The workspace caches object, column and foreign-key metadata using the metadata 
 | --- | ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | 1   | **Admin → Databases → Register database** | Name, configured environment, connection string of a dedicated service account, timeout, max rows |
 | 2   | Same dialog                               | **Test connection**, then **Save** (the connection string is encrypted and never shown again)                          |
-| 3   | **Admin → Users → New user**              | Email, display name (optional), role, optional expiry. **Copy the temporary password. It is shown once.**              |
+| 3   | **Admin -> Users -> New user**              | Email, display name (optional), role, optional expiry. **Use the copy icon or click Send via email (shown once).**              |
 | 4   | **Admin → Permissions**                   | Select the database, then **Add grant** (role or user, permission, Allow/Deny, optional window)                        |
 | 5   | Tell the user to sign in                  | They set a new password on first sign-in, then use **Query workspace**                                                 |
 
@@ -43,7 +43,7 @@ Initial default grants added at registration (configurable under Permissions):
 | -------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Approve access                         | Approvals → Access      | Review, adjust duration, Approve. Reject needs a comment. Grants are created automatically and expire on time |
 | Approve a script                       | Approvals → Scripts     | Review the gate analysis, edit if needed, tick _Run automatically_ or press **Run now** later                 |
-| Reset a password                       | Users                   | **Reset pwd**, then copy the one-time password                                                                |
+| Reset a password                       | Users                   | **Reset pwd**, then copy the one-time password or click **Send via email**                                    |
 | Offboard someone                       | Users                   | **Deactivate**. This ends their sessions, revokes tokens and cancels their running queries                    |
 | Offboard many                          | Users                   | Tick the users, then **Deactivate selected**                                                                  |
 | Temporary account                      | Users → Edit            | Set an account expiry                                                                                         |
@@ -84,7 +84,7 @@ The Settings page is organized into seven tabs: **General & Limits**, **Email & 
 
 **Metadata cache:** the _Object metadata cache_ card on the Settings page shows what is cached per database, with the environment in a separate column. Use _Enable/Disable_, per-database _Reload_ / _Clear_, or _Reload all_ / _Clear all_. All actions are audited.
 
-**Email & SMTP:** configure outgoing SMTP server (host, port, SSL/TLS, username, encrypted password, sender address, and optional sender display name) directly in the UI. Use _Send test email_ to verify delivery immediately. Falls back to environment/appsettings if unconfigured in the UI.
+**Email & SMTP:** configure outgoing SMTP server (host, port, SSL/TLS, username, encrypted password, sender address, and optional sender display name) directly in the UI. Use _Send test email_ to verify delivery immediately. Falls back to Platform SMTP (`/platform/settings?tab=smtp`) and then deployment `appsettings` if unconfigured in the workspace. SuperAdmins can customize, live-preview, and test all 24 branded email templates in **Platform Settings -> Email Templates** (`/platform/settings?tab=templates`).
 
 **Collaboration Webhooks:** add webhooks for Slack, Microsoft Teams, Zoho Cliq, Discord, or generic endpoints. Supports event filters (all, access/script requests only, script executions only, or database health alerts only) and instant _Test_ dispatch.
 

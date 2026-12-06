@@ -167,3 +167,27 @@ public sealed class SettingEntry
     public required string Key { get; set; }
     public required string Value { get; set; }
 }
+
+public sealed class EmailTemplate
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string TemplateKey { get; set; }
+    public required string Category { get; set; }
+    public required string DisplayName { get; set; }
+    public required string Description { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public bool UseCustomHtml { get; set; }
+    public required string SubjectTemplate { get; set; }
+    public string? PreheaderTemplate { get; set; }
+    public string? BadgeText { get; set; }
+    public string BadgeTone { get; set; } = "brand";
+    public required string HeadlineTemplate { get; set; }
+    public required string BodyTemplate { get; set; }
+    public string? CtaLabel { get; set; }
+    public string? CtaUrlTemplate { get; set; }
+    public string? FooterNote { get; set; }
+    public string? CustomHtmlBody { get; set; }
+    public string? PlainTextTemplate { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public string? UpdatedBy { get; set; }
+}

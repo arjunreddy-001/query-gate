@@ -125,7 +125,8 @@ public sealed class SettingsService(
         ["Platform:MaintenanceMessage"] = ("Query Gate is undergoing scheduled maintenance. Please try again shortly.", "Maintenance banner and status message"),
         ["Platform:EnforceDomainAllowlist"] = ("false", "Restrict custom tenant domains to allowed suffixes"),
         ["Platform:DefaultLandingPage"] = ("", "Page shown at the site root: home, signin, or blank to use the deployment setting Landing:DefaultPage"),
-        ["Platform:AllowedDomainSuffixes"] = ("", "Allowed custom domain suffixes (comma-separated, e.g. .company.com, .querygate.io)")
+        ["Platform:AllowedDomainSuffixes"] = ("", "Allowed custom domain suffixes (comma-separated, e.g. .company.com, .querygate.io)"),
+        ["Platform:PublicBaseUrl"] = ("", "Public application base URL used in email links (e.g. https://querygate.company.com)")
     };
 
     public async Task<string> GetAsync(string key)
@@ -253,6 +254,11 @@ public sealed class SettingsService(
     public async Task SetPlatformAsync(string key, string value)
     {
         if (!Definitions.ContainsKey(key)) throw new ArgumentException("Unknown setting.", nameof(key));
+        await SetPlatformRawAsync(key, value);
+    }
+
+    public async Task SetPlatformRawAsync(string key, string value)
+    {
         var platformId = WellKnownTenants.Platform;
         await using var db = await factory.CreateDbContextAsync();
         var existing = await db.Settings.IgnoreQueryFilters()
@@ -276,32 +282,71 @@ public sealed class SettingsService(
 
     public async Task<SmtpConfig> GetSmtpConfigAsync(CryptoService crypto, IConfiguration? fallback = null)
     {
-        var host = await GetRawAsync("Smtp:Host");
-        var portStr = await GetRawAsync("Smtp:Port");
-        var sslStr = await GetRawAsync("Smtp:EnableSsl");
-        var user = await GetRawAsync("Smtp:User");
-        var encPwd = await GetRawAsync("Smtp:EncryptedPassword");
-        var from = await GetRawAsync("Smtp:From");
-        var fromName = await GetRawAsync("Smtp:FromName");
-
-        // Fallback to configuration if host is not configured in DB
-        if (string.IsNullOrWhiteSpace(host) && fallback is not null)
+        var tenantConfig = await ReadSmtpConfigAsync(crypto, GetRawAsync);
+        if (tenantConfig.IsConfigured)
         {
-            host = fallback["Smtp:Host"];
-            portStr ??= fallback["Smtp:Port"];
-            sslStr ??= fallback["Smtp:EnableSsl"];
-            user ??= fallback["Smtp:User"];
-            var rawFallbackPwd = fallback["Smtp:Password"];
-            from ??= fallback["Smtp:From"];
-            fromName ??= fallback["Smtp:FromName"];
+            return tenantConfig;
+        }
 
-            if (!string.IsNullOrWhiteSpace(host))
+        if (ResolveTenantId() != WellKnownTenants.Platform)
+        {
+            var platformConfig = await ReadSmtpConfigAsync(crypto, GetPlatformRawAsync);
+            if (platformConfig.IsConfigured)
             {
-                var port = int.TryParse(portStr, out var p) ? p : 587;
-                var ssl = !bool.TryParse(sslStr, out var s) || s;
-                return new SmtpConfig(host, port, ssl, user, rawFallbackPwd, ResolveSmtpFrom(from, user), true, !string.IsNullOrEmpty(rawFallbackPwd), SanitizeHeaderValue(fromName));
+                return platformConfig;
             }
         }
+
+        if (fallback is not null)
+        {
+            var cfgHost = fallback["Smtp:Host"];
+            if (!string.IsNullOrWhiteSpace(cfgHost))
+            {
+                var port = int.TryParse(fallback["Smtp:Port"], out var p) ? p : 587;
+                var ssl = !bool.TryParse(fallback["Smtp:EnableSsl"], out var s) || s;
+                var user = fallback["Smtp:User"];
+                var rawFallbackPwd = fallback["Smtp:Password"];
+                var from = fallback["Smtp:From"];
+                var fromName = fallback["Smtp:FromName"];
+                return new SmtpConfig(cfgHost, port, ssl, user, rawFallbackPwd, ResolveSmtpFrom(from, user), true, !string.IsNullOrEmpty(rawFallbackPwd), SanitizeHeaderValue(fromName));
+            }
+        }
+
+        return tenantConfig;
+    }
+
+    public async Task<SmtpConfig> GetPlatformSmtpConfigAsync(CryptoService crypto, IConfiguration? fallback = null)
+    {
+        var platformConfig = await ReadSmtpConfigAsync(crypto, GetPlatformRawAsync);
+        if (platformConfig.IsConfigured || fallback is null)
+        {
+            return platformConfig;
+        }
+
+        var cfgHost = fallback["Smtp:Host"];
+        if (!string.IsNullOrWhiteSpace(cfgHost))
+        {
+            var port = int.TryParse(fallback["Smtp:Port"], out var p) ? p : 587;
+            var ssl = !bool.TryParse(fallback["Smtp:EnableSsl"], out var s) || s;
+            var user = fallback["Smtp:User"];
+            var rawFallbackPwd = fallback["Smtp:Password"];
+            var from = fallback["Smtp:From"];
+            var fromName = fallback["Smtp:FromName"];
+            return new SmtpConfig(cfgHost, port, ssl, user, rawFallbackPwd, ResolveSmtpFrom(from, user), true, !string.IsNullOrEmpty(rawFallbackPwd), SanitizeHeaderValue(fromName));
+        }
+
+        return platformConfig;
+    }
+
+    private static async Task<SmtpConfig> ReadSmtpConfigAsync(CryptoService crypto, Func<string, Task<string?>> getter)
+    {
+        var host = await getter("Smtp:Host");
+        var portStr = await getter("Smtp:Port");
+        var sslStr = await getter("Smtp:EnableSsl");
+        var user = await getter("Smtp:User");
+        var encPwd = await getter("Smtp:EncryptedPassword");
+        var from = await getter("Smtp:From");
+        var fromName = await getter("Smtp:FromName");
 
         var hasEncPwd = !string.IsNullOrWhiteSpace(encPwd);
         string? decryptedPwd = null;
@@ -331,7 +376,22 @@ public sealed class SettingsService(
         return cleaned.Length == 0 ? null : cleaned;
     }
 
-    public async Task SaveSmtpConfigAsync(CryptoService crypto, string host, int port, bool enableSsl, string? user, string? newPassword, string from, string? fromName = null)
+    public Task SaveSmtpConfigAsync(CryptoService crypto, string host, int port, bool enableSsl, string? user, string? newPassword, string from, string? fromName = null) =>
+        WriteSmtpConfigAsync(crypto, SetRawAsync, host, port, enableSsl, user, newPassword, from, fromName);
+
+    public Task SavePlatformSmtpConfigAsync(CryptoService crypto, string host, int port, bool enableSsl, string? user, string? newPassword, string from, string? fromName = null) =>
+        WriteSmtpConfigAsync(crypto, SetPlatformRawAsync, host, port, enableSsl, user, newPassword, from, fromName);
+
+    private static async Task WriteSmtpConfigAsync(
+        CryptoService crypto,
+        Func<string, string, Task> setter,
+        string host,
+        int port,
+        bool enableSsl,
+        string? user,
+        string? newPassword,
+        string from,
+        string? fromName)
     {
         var trimmedHost = (host ?? "").Trim();
         var trimmedUser = (user ?? "").Trim();
@@ -340,16 +400,16 @@ public sealed class SettingsService(
             : ResolveSmtpFrom(from, trimmedUser);
         var cleanFromName = SanitizeHeaderValue(fromName) ?? "";
 
-        await SetRawAsync("Smtp:Host", trimmedHost);
-        await SetRawAsync("Smtp:Port", port.ToString());
-        await SetRawAsync("Smtp:EnableSsl", enableSsl ? "true" : "false");
-        await SetRawAsync("Smtp:User", trimmedUser);
-        await SetRawAsync("Smtp:From", resolvedFrom);
-        await SetRawAsync("Smtp:FromName", cleanFromName);
+        await setter("Smtp:Host", trimmedHost);
+        await setter("Smtp:Port", port.ToString());
+        await setter("Smtp:EnableSsl", enableSsl ? "true" : "false");
+        await setter("Smtp:User", trimmedUser);
+        await setter("Smtp:From", resolvedFrom);
+        await setter("Smtp:FromName", cleanFromName);
         if (!string.IsNullOrEmpty(newPassword))
         {
             var encrypted = crypto.Encrypt(newPassword);
-            await SetRawAsync("Smtp:EncryptedPassword", encrypted);
+            await setter("Smtp:EncryptedPassword", encrypted);
         }
     }
 }

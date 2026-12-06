@@ -1,7 +1,11 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Mail;
+using System.Net.Mime;
+using System.Text;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using DbAccessManager.Services.Email;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -13,9 +17,12 @@ public sealed class NotificationService(
     SettingsService settings,
     CryptoService crypto,
     WebhookService webhooks,
-    ILogger<NotificationService> logger)
+    ILogger<NotificationService> logger,
+    EmailTemplateService? emailTemplates = null,
+    ITenantContextAccessor? tenantAccessor = null)
 {
     public event Action<string, int>? UnreadChanged;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _emailCooldowns = new(StringComparer.OrdinalIgnoreCase);
 
     public async Task NotifyAsync(string userId, string title, string message, string? link = null, bool broadcastWebhook = true)
     {
@@ -26,7 +33,13 @@ public sealed class NotificationService(
             var email = await db.Users.Where(u => u.Id == userId).Select(u => u.Email).FirstOrDefaultAsync();
             await db.SaveChangesAsync();
             await PublishUnreadAsync(userId);
-            if (!string.IsNullOrEmpty(email)) _ = Task.Run(() => SendEmailAsync(email, title, message));
+            if (!string.IsNullOrEmpty(email))
+            {
+                var smtp = await settings.GetSmtpConfigAsync(crypto, config);
+                var workspaceName = await ResolveWorkspaceNameAsync(db, db.CurrentTenantId);
+                var baseUrl = await ResolvePublicBaseUrlAsync(null);
+                _ = Task.Run(() => SendFallbackBrandedEmailAsync(smtp, email, title, message, link, workspaceName, baseUrl));
+            }
 
             // Broadcast to webhooks for significant workflow events
             if (broadcastWebhook)
@@ -41,14 +54,71 @@ public sealed class NotificationService(
         }
     }
 
+    public async Task NotifyTemplatedAsync(
+        string userId,
+        string title,
+        string message,
+        string templateKey,
+        IReadOnlyDictionary<string, string>? tokens = null,
+        string? link = null,
+        bool broadcastWebhook = true,
+        bool createInAppNotification = true,
+        Guid? explicitTenantId = null,
+        string? cooldownKey = null,
+        TimeSpan? cooldown = null)
+    {
+        try
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            var targetTenantId = explicitTenantId ?? db.CurrentTenantId ?? tenantAccessor?.Current?.TenantId;
+            if (createInAppNotification)
+            {
+                db.Notifications.Add(new Notification
+                {
+                    TenantId = targetTenantId ?? Guid.Empty,
+                    UserId = userId,
+                    Title = title,
+                    Message = message,
+                    Link = link
+                });
+            }
+
+            var userInfo = await db.Users.AsNoTracking()
+                .Where(u => u.Id == userId)
+                .Select(u => new { u.Email, u.DisplayName })
+                .FirstOrDefaultAsync();
+
+            if (createInAppNotification)
+            {
+                await db.SaveChangesAsync();
+                await PublishUnreadAsync(userId);
+            }
+
+            if (!string.IsNullOrEmpty(userInfo?.Email) && ShouldSendWithCooldown(cooldownKey, cooldown))
+            {
+                var smtp = await ResolveSmtpForTenantAsync(targetTenantId);
+                var workspaceName = await ResolveWorkspaceNameAsync(db, targetTenantId);
+                var baseUrl = await ResolvePublicBaseUrlAsync(null);
+                var merged = MergeTokens(tokens, workspaceName, userInfo.Email, userInfo.DisplayName, link);
+                _ = Task.Run(() => SendTemplatedEmailInternalAsync(smtp, userInfo.Email, templateKey, merged, baseUrl));
+            }
+
+            if (broadcastWebhook)
+            {
+                var eventType = ClassifyEvent(title);
+                _ = Task.Run(() => webhooks.BroadcastAsync(eventType, title, message, link));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Templated notification {TemplateKey} failed for {UserId}", templateKey, userId);
+        }
+    }
+
     public async Task NotifyRoleAsync(string role, string title, string message, string? link = null, string? exceptUserId = null)
     {
         await using var db = await factory.CreateDbContextAsync();
-        var ids = await (from ur in db.UserRoles
-                         join r in db.Roles on ur.RoleId equals r.Id
-                         join u in db.Users on ur.UserId equals u.Id
-                         where (r.Name == role || (role == Roles.Admin && r.Name == Roles.SuperAdmin)) && u.IsActive && ur.UserId != exceptUserId
-                         select ur.UserId).Distinct().ToListAsync();
+        var ids = await ResolveRoleRecipientIdsAsync(db, role, db.CurrentTenantId, exceptUserId);
         var isFirst = true;
         foreach (var id in ids)
         {
@@ -60,6 +130,305 @@ public sealed class NotificationService(
             var eventType = ClassifyEvent(title);
             _ = Task.Run(() => webhooks.BroadcastAsync(eventType, title, message, link));
         }
+    }
+
+    public async Task NotifyRoleTemplatedAsync(
+        string role,
+        string title,
+        string message,
+        string templateKey,
+        IReadOnlyDictionary<string, string>? tokens = null,
+        string? link = null,
+        string? exceptUserId = null,
+        Guid? explicitTenantId = null,
+        bool broadcastWebhook = true,
+        string? cooldownKey = null,
+        TimeSpan? cooldown = null)
+    {
+        try
+        {
+            if (!ShouldSendWithCooldown(cooldownKey, cooldown))
+            {
+                return;
+            }
+
+            await using var db = await factory.CreateDbContextAsync();
+            var targetTenantId = explicitTenantId ?? db.CurrentTenantId ?? tenantAccessor?.Current?.TenantId;
+            var ids = await ResolveRoleRecipientIdsAsync(db, role, targetTenantId, exceptUserId);
+            var isFirst = true;
+            foreach (var id in ids)
+            {
+                await NotifyTemplatedAsync(
+                    id,
+                    title,
+                    message,
+                    templateKey,
+                    tokens,
+                    link,
+                    broadcastWebhook: broadcastWebhook && isFirst,
+                    createInAppNotification: true,
+                    explicitTenantId: targetTenantId);
+                isFirst = false;
+            }
+            if (ids.Count == 0 && broadcastWebhook)
+            {
+                var eventType = ClassifyEvent(title);
+                _ = Task.Run(() => webhooks.BroadcastAsync(eventType, title, message, link));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Role notification {TemplateKey} failed for role {Role}", templateKey, role);
+        }
+    }
+
+    public async Task<OpResult> SendTemplateEmailAsync(
+        string to,
+        string templateKey,
+        IReadOnlyDictionary<string, string>? tokens = null,
+        string? appBaseUrl = null,
+        bool ignoreEnabledFlag = false,
+        bool usePlatformSmtp = false)
+    {
+        if (string.IsNullOrWhiteSpace(to)) return OpResult.Fail("Recipient email address is required.");
+        var trimmedTo = to.Trim();
+        if (!MailAddress.TryCreate(trimmedTo, out var toAddress))
+        {
+            return OpResult.Fail($"Recipient email address '{trimmedTo}' is not a valid email address.");
+        }
+
+        try
+        {
+            var template = await GetTemplateAsync(templateKey);
+            if (!ignoreEnabledFlag && !template.IsEnabled)
+            {
+                return OpResult.Fail($"Email template '{template.DisplayName}' is currently disabled by Platform settings.");
+            }
+
+            var smtp = usePlatformSmtp
+                ? await settings.GetPlatformSmtpConfigAsync(crypto, config)
+                : await settings.GetSmtpConfigAsync(crypto, config);
+            if (!smtp.IsConfigured)
+            {
+                return OpResult.Fail("SMTP server is not configured. Configure Workspace SMTP or Platform fallback SMTP first.");
+            }
+
+            var resolvedBaseUrl = await ResolvePublicBaseUrlAsync(appBaseUrl);
+            var merged = MergeTokens(tokens, tenantAccessor?.Current?.Name, trimmedTo, null, null);
+            var rendered = EmailTemplateRenderer.Render(template, merged, resolvedBaseUrl);
+
+            if (!TryBuildTemplatedMailMessage(smtp, toAddress, rendered.Subject, rendered.HtmlBody, rendered.PlainTextBody, out var mail, out var error) || mail is null)
+            {
+                return OpResult.Fail(error ?? "Invalid email configuration.");
+            }
+
+            using (mail)
+            using (var client = CreateSmtpClient(smtp))
+            {
+                await client.SendMailAsync(mail);
+            }
+
+            return OpResult.Success($"Email sent to {toAddress.Address}.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Templated email send failed for {To} ({TemplateKey})", trimmedTo, templateKey);
+            return OpResult.Fail($"SMTP send failed: {ex.Message}");
+        }
+    }
+
+    public async Task<OpResult> SendTemplateTestEmailAsync(
+        string to,
+        EmailTemplate templateDraft,
+        IReadOnlyDictionary<string, string>? sampleOverrides = null,
+        string? appBaseUrl = null)
+    {
+        if (string.IsNullOrWhiteSpace(to)) return OpResult.Fail("Recipient email address is required.");
+        var trimmedTo = to.Trim();
+        if (!MailAddress.TryCreate(trimmedTo, out var toAddress))
+        {
+            return OpResult.Fail($"Recipient email address '{trimmedTo}' is not a valid email address.");
+        }
+
+        try
+        {
+            var smtp = await settings.GetPlatformSmtpConfigAsync(crypto, config);
+            if (!smtp.IsConfigured)
+            {
+                smtp = await settings.GetSmtpConfigAsync(crypto, config);
+            }
+            if (!smtp.IsConfigured)
+            {
+                return OpResult.Fail("SMTP server is not configured. Configure Platform SMTP (in Platform Settings) or Workspace SMTP before testing.");
+            }
+
+            var resolvedBaseUrl = await ResolvePublicBaseUrlAsync(appBaseUrl);
+            var def = EmailTemplateDefaults.Find(templateDraft.TemplateKey);
+            var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (def is not null)
+            {
+                foreach (var kv in def.SampleTokens) tokens[kv.Key] = kv.Value;
+            }
+            if (sampleOverrides is not null)
+            {
+                foreach (var kv in sampleOverrides) tokens[kv.Key] = kv.Value;
+            }
+            tokens["TimestampUtc"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss'Z'");
+
+            var rendered = EmailTemplateRenderer.Render(templateDraft, tokens, resolvedBaseUrl);
+            if (!TryBuildTemplatedMailMessage(smtp, toAddress, "[TEST] " + rendered.Subject, rendered.HtmlBody, rendered.PlainTextBody, out var mail, out var error) || mail is null)
+            {
+                return OpResult.Fail(error ?? "Invalid email configuration.");
+            }
+
+            using (mail)
+            using (var client = CreateSmtpClient(smtp))
+            {
+                await client.SendMailAsync(mail);
+            }
+
+            return OpResult.Success($"Test email for '{templateDraft.DisplayName}' sent to {toAddress.Address}.");
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Template test email failed for {To} ({TemplateKey})", trimmedTo, templateDraft.TemplateKey);
+            return OpResult.Fail($"SMTP send failed: {ex.Message}");
+        }
+    }
+
+    private static async Task<List<string>> ResolveRoleRecipientIdsAsync(
+        ApplicationDbContext db,
+        string role,
+        Guid? tenantId,
+        string? exceptUserId)
+    {
+        var ids = new List<string>();
+
+        if (tenantId.HasValue && tenantId.Value != Guid.Empty && tenantId.Value != WellKnownTenants.Platform)
+        {
+            var tenantMembers = await (
+                from m in db.UserTenantMemberships.IgnoreQueryFilters()
+                join u in db.Users on m.UserId equals u.Id
+                where m.TenantId == tenantId.Value && m.Role == role && u.IsActive && m.UserId != exceptUserId
+                select m.UserId).Distinct().ToListAsync();
+            ids.AddRange(tenantMembers);
+        }
+
+        if (ids.Count == 0 || role == Roles.Admin)
+        {
+            var roleUsers = await (
+                from ur in db.UserRoles
+                join r in db.Roles on ur.RoleId equals r.Id
+                join u in db.Users on ur.UserId equals u.Id
+                where ((ids.Count == 0 && r.Name == role) || (role == Roles.Admin && r.Name == Roles.SuperAdmin))
+                      && u.IsActive && ur.UserId != exceptUserId
+                select ur.UserId).Distinct().ToListAsync();
+            ids.AddRange(roleUsers);
+        }
+
+        return ids.Distinct().ToList();
+    }
+
+    private bool ShouldSendWithCooldown(string? cooldownKey, TimeSpan? cooldown)
+    {
+        if (string.IsNullOrWhiteSpace(cooldownKey) || cooldown is null || cooldown <= TimeSpan.Zero)
+        {
+            return true;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (_emailCooldowns.TryGetValue(cooldownKey, out var lastSent) && now - lastSent < cooldown.Value)
+        {
+            return false;
+        }
+
+        if (_emailCooldowns.Count > 4096)
+        {
+            _emailCooldowns.Clear();
+        }
+        _emailCooldowns[cooldownKey] = now;
+        return true;
+    }
+
+    private async Task<SmtpConfig> ResolveSmtpForTenantAsync(Guid? tenantId)
+    {
+        if (tenantId.HasValue && tenantId.Value != Guid.Empty && tenantAccessor is not null)
+        {
+            var previous = tenantAccessor.Current;
+            try
+            {
+                var tc = new TenantContext();
+                tc.SetTenant(tenantId.Value, "", "");
+                tenantAccessor.Current = tc;
+                return await settings.GetSmtpConfigAsync(crypto, config);
+            }
+            finally
+            {
+                tenantAccessor.Current = previous;
+            }
+        }
+        return await settings.GetSmtpConfigAsync(crypto, config);
+    }
+
+    private async Task<string> ResolveWorkspaceNameAsync(ApplicationDbContext db, Guid? tenantId)
+    {
+        if (tenantId == WellKnownTenants.Platform) return "Platform";
+        if (tenantId.HasValue && tenantId.Value != Guid.Empty)
+        {
+            var name = await db.Tenants.IgnoreQueryFilters().AsNoTracking()
+                .Where(t => t.Id == tenantId.Value)
+                .Select(t => t.Name)
+                .FirstOrDefaultAsync();
+            if (!string.IsNullOrWhiteSpace(name)) return name;
+        }
+        if (!string.IsNullOrWhiteSpace(tenantAccessor?.Current?.Name))
+        {
+            return tenantAccessor.Current.Name;
+        }
+        return "Query Gate";
+    }
+
+    private async Task<string?> ResolvePublicBaseUrlAsync(string? explicitBaseUrl)
+    {
+        if (!string.IsNullOrWhiteSpace(explicitBaseUrl)) return explicitBaseUrl.Trim().TrimEnd('/');
+        var platformUrl = await settings.GetPlatformAsync("Platform:PublicBaseUrl");
+        if (!string.IsNullOrWhiteSpace(platformUrl)) return platformUrl.Trim().TrimEnd('/');
+        var cfgUrl = config["App:BaseUrl"];
+        return string.IsNullOrWhiteSpace(cfgUrl) ? null : cfgUrl.Trim().TrimEnd('/');
+    }
+
+    private async Task<EmailTemplate> GetTemplateAsync(string templateKey)
+    {
+        if (emailTemplates is not null)
+        {
+            return await emailTemplates.GetEffectiveAsync(templateKey);
+        }
+        return EmailTemplateDefaults.CreateDefaultEntity(templateKey);
+    }
+
+    private static Dictionary<string, string> MergeTokens(
+        IReadOnlyDictionary<string, string>? tokens,
+        string? workspaceName,
+        string? userEmail,
+        string? displayName,
+        string? link)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (tokens is not null)
+        {
+            foreach (var kv in tokens) map[kv.Key] = kv.Value ?? "";
+        }
+        if (!map.ContainsKey("WorkspaceName") && !string.IsNullOrWhiteSpace(workspaceName))
+            map["WorkspaceName"] = workspaceName;
+        if (!map.ContainsKey("UserEmail") && !string.IsNullOrWhiteSpace(userEmail))
+            map["UserEmail"] = userEmail;
+        if (!map.ContainsKey("UserDisplayName"))
+            map["UserDisplayName"] = string.IsNullOrWhiteSpace(displayName) ? (userEmail?.Split('@')[0] ?? "User") : displayName;
+        if (!map.ContainsKey("ActionUrl") && !string.IsNullOrWhiteSpace(link))
+            map["ActionUrl"] = link;
+        if (!map.ContainsKey("TimestampUtc"))
+            map["TimestampUtc"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss'Z'");
+        return map;
     }
 
     private static string ClassifyEvent(string title)
@@ -116,20 +485,9 @@ public sealed class NotificationService(
     public static bool TryBuildMailMessage(SmtpConfig smtp, MailAddress toAddress, string subject, string body, out MailMessage? message, out string? error)
     {
         message = null;
-        var resolvedFrom = SettingsService.ResolveSmtpFrom(smtp.From, smtp.User);
-        if (!MailAddress.TryCreate(resolvedFrom, out var fromAddress))
-        {
-            error = $"Sender address (From) '{resolvedFrom}' is not a valid email address. Update it in SMTP settings.";
-            return false;
-        }
+        if (!TryResolveFromAddress(smtp, out var fromAddress, out error)) return false;
 
-        var cleanDisplayName = SettingsService.SanitizeHeaderValue(smtp.FromName);
-        if (cleanDisplayName is not null)
-        {
-            fromAddress = new MailAddress(fromAddress.Address, cleanDisplayName);
-        }
-
-        message = new MailMessage(fromAddress, toAddress)
+        message = new MailMessage(fromAddress!, toAddress)
         {
             Subject = subject,
             Body = body
@@ -138,20 +496,71 @@ public sealed class NotificationService(
         return true;
     }
 
-    private async Task SendEmailAsync(string to, string subject, string body)
+    public static bool TryBuildTemplatedMailMessage(
+        SmtpConfig smtp,
+        MailAddress toAddress,
+        string subject,
+        string htmlBody,
+        string plainTextBody,
+        out MailMessage? message,
+        out string? error)
+    {
+        message = null;
+        if (!TryResolveFromAddress(smtp, out var fromAddress, out error)) return false;
+
+        message = new MailMessage(fromAddress!, toAddress)
+        {
+            Subject = subject,
+            SubjectEncoding = Encoding.UTF8,
+            Body = string.Empty,
+            BodyEncoding = Encoding.UTF8,
+            IsBodyHtml = false
+        };
+        message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(plainTextBody, Encoding.UTF8, MediaTypeNames.Text.Plain));
+        message.AlternateViews.Add(AlternateView.CreateAlternateViewFromString(htmlBody, Encoding.UTF8, MediaTypeNames.Text.Html));
+        error = null;
+        return true;
+    }
+
+    private static bool TryResolveFromAddress(SmtpConfig smtp, out MailAddress? fromAddress, out string? error)
+    {
+        fromAddress = null;
+        var resolvedFrom = SettingsService.ResolveSmtpFrom(smtp.From, smtp.User);
+        if (!MailAddress.TryCreate(resolvedFrom, out var parsed))
+        {
+            error = $"Sender address (From) '{resolvedFrom}' is not a valid email address. Update it in SMTP settings.";
+            return false;
+        }
+
+        var cleanDisplayName = SettingsService.SanitizeHeaderValue(smtp.FromName);
+        fromAddress = cleanDisplayName is not null
+            ? new MailAddress(parsed.Address, cleanDisplayName)
+            : parsed;
+        error = null;
+        return true;
+    }
+
+    private async Task SendTemplatedEmailInternalAsync(
+        SmtpConfig smtp,
+        string to,
+        string templateKey,
+        IReadOnlyDictionary<string, string> tokens,
+        string? appBaseUrl)
     {
         try
         {
+            if (!smtp.IsConfigured) return;
             if (string.IsNullOrWhiteSpace(to) || !MailAddress.TryCreate(to.Trim(), out var toAddress))
             {
                 logger.LogWarning("Email delivery skipped for invalid recipient '{To}'", to);
                 return;
             }
 
-            var smtp = await settings.GetSmtpConfigAsync(crypto, config);
-            if (!smtp.IsConfigured) return;
+            var template = await GetTemplateAsync(templateKey);
+            if (!template.IsEnabled) return;
 
-            if (!TryBuildMailMessage(smtp, toAddress, "[Query Gate] " + subject, body, out var mail, out var error) || mail is null)
+            var rendered = EmailTemplateRenderer.Render(template, tokens, appBaseUrl);
+            if (!TryBuildTemplatedMailMessage(smtp, toAddress, rendered.Subject, rendered.HtmlBody, rendered.PlainTextBody, out var mail, out var error) || mail is null)
             {
                 logger.LogWarning("Email delivery skipped for {To}: {Reason}", to, error);
                 return;
@@ -164,11 +573,60 @@ public sealed class NotificationService(
         }
         catch (Exception ex)
         {
+            logger.LogWarning(ex, "Templated email delivery failed to {To} ({TemplateKey})", to, templateKey);
+        }
+    }
+
+    private async Task SendFallbackBrandedEmailAsync(
+        SmtpConfig smtp,
+        string to,
+        string subject,
+        string messageBody,
+        string? link,
+        string workspaceName,
+        string? appBaseUrl)
+    {
+        try
+        {
+            if (!smtp.IsConfigured) return;
+            if (string.IsNullOrWhiteSpace(to) || !MailAddress.TryCreate(to.Trim(), out var toAddress)) return;
+
+            var fallbackTemplate = new EmailTemplate
+            {
+                TemplateKey = "GenericNotification",
+                Category = "General",
+                DisplayName = "Notification",
+                Description = "",
+                SubjectTemplate = "[Query Gate] {{Subject}}",
+                BadgeText = "NOTIFICATION",
+                BadgeTone = "info",
+                HeadlineTemplate = "{{Subject}}",
+                BodyTemplate = "{{Message}}",
+                CtaLabel = string.IsNullOrWhiteSpace(link) ? null : "Open in Query Gate",
+                CtaUrlTemplate = "{{ActionUrl}}"
+            };
+            var tokens = new Dictionary<string, string>
+            {
+                ["WorkspaceName"] = workspaceName,
+                ["Subject"] = subject,
+                ["Message"] = messageBody,
+                ["ActionUrl"] = link ?? ""
+            };
+            var rendered = EmailTemplateRenderer.Render(fallbackTemplate, tokens, appBaseUrl);
+            if (!TryBuildTemplatedMailMessage(smtp, toAddress, rendered.Subject, rendered.HtmlBody, rendered.PlainTextBody, out var mail, out _) || mail is null) return;
+            using (mail)
+            using (var client = CreateSmtpClient(smtp))
+            {
+                await client.SendMailAsync(mail);
+            }
+        }
+        catch (Exception ex)
+        {
             logger.LogWarning(ex, "Email delivery failed to {To}", to);
         }
     }
 
-    public async Task<OpResult> SendTestEmailAsync(string to)
+    public async Task<OpResult> SendTestEmailAsync(string to, bool usePlatformSmtp = false, string? appBaseUrl = null)
     {
         if (string.IsNullOrWhiteSpace(to)) return new OpResult(false, "Recipient email address is required.");
         var trimmedTo = to.Trim();
@@ -178,14 +636,28 @@ public sealed class NotificationService(
         }
         try
         {
-            var smtp = await settings.GetSmtpConfigAsync(crypto, config);
+            var smtp = usePlatformSmtp
+                ? await settings.GetPlatformSmtpConfigAsync(crypto, config)
+                : await settings.GetSmtpConfigAsync(crypto, config);
             if (!smtp.IsConfigured) return new OpResult(false, "SMTP server is not configured. Enter the host and save settings.");
 
             var resolvedFrom = SettingsService.ResolveSmtpFrom(smtp.From, smtp.User);
             var cleanDisplayName = SettingsService.SanitizeHeaderValue(smtp.FromName);
             var senderLabel = cleanDisplayName is not null ? $"{cleanDisplayName} <{resolvedFrom}>" : resolvedFrom;
-            var body = $"This is a test notification from Query Gate to verify your SMTP email configuration.\n\nSent: {DateTimeOffset.UtcNow:u}\nHost: {smtp.Host}:{smtp.Port}\nSSL: {smtp.EnableSsl}\nSender: {senderLabel}";
-            if (!TryBuildMailMessage(smtp, toAddress, "[Query Gate] Test notification", body, out var mail, out var error) || mail is null)
+
+            var template = await GetTemplateAsync(EmailTemplateKeys.TestEmail);
+            var resolvedBaseUrl = await ResolvePublicBaseUrlAsync(appBaseUrl);
+            var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["WorkspaceName"] = usePlatformSmtp ? "Platform" : (tenantAccessor?.Current?.Name ?? "Query Gate"),
+                ["SmtpHost"] = $"{smtp.Host}:{smtp.Port}",
+                ["EnableSsl"] = smtp.EnableSsl.ToString(),
+                ["SenderLabel"] = senderLabel,
+                ["ActionUrl"] = usePlatformSmtp ? "/platform/settings" : "/admin/settings",
+                ["TimestampUtc"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd HH:mm:ss'Z'")
+            };
+            var rendered = EmailTemplateRenderer.Render(template, tokens, resolvedBaseUrl);
+            if (!TryBuildTemplatedMailMessage(smtp, toAddress, rendered.Subject, rendered.HtmlBody, rendered.PlainTextBody, out var mail, out var error) || mail is null)
             {
                 return new OpResult(false, error ?? "Invalid email address.");
             }
@@ -216,7 +688,8 @@ public sealed class UserAdminService(
     AuditService audit,
     ExecutionService execution,
     IUserStatusCache? userStatusCache = null,
-    PermissionService? permissions = null)
+    PermissionService? permissions = null,
+    NotificationService? notifications = null)
 {
     public static string GeneratePassword(int length = 16)
     {
@@ -328,6 +801,24 @@ public sealed class UserAdminService(
             userStatusCache?.Invalidate(user.Id);
             permissions?.Invalidate(userId: user.Id);
             await audit.TryWriteAsync(actor, "UserAdmin", "CreateUser", "Success", $"{email} role={role}");
+
+            if (existingUser is not null && notifications is not null)
+            {
+                await notifications.NotifyTemplatedAsync(
+                    user.Id,
+                    "Added to workspace",
+                    $"{actor.UserName} added your account to this workspace with the {role} role.",
+                    EmailTemplateKeys.WorkspaceMembershipChanged,
+                    new Dictionary<string, string>
+                    {
+                        ["ActorEmail"] = actor.UserName,
+                        ["AssignedRole"] = role,
+                        ["ChangeSummary"] = "Added to workspace"
+                    },
+                    "/dashboard",
+                    broadcastWebhook: false);
+            }
+
             return OpResult.Success(password ?? "Existing user was added to this workspace.");
         });
     }
@@ -374,6 +865,24 @@ public sealed class UserAdminService(
         }
         userStatusCache?.Invalidate(userId);
         await audit.TryWriteAsync(actor, "UserAdmin", active ? "Activate" : "Deactivate", "Success", user.Email);
+        if (notifications is not null)
+        {
+            await notifications.NotifyTemplatedAsync(
+                userId,
+                active ? "Account activated" : "Account deactivated",
+                active ? "Your Query Gate account was activated." : "Your Query Gate account was deactivated.",
+                EmailTemplateKeys.AccountStatusChanged,
+                new Dictionary<string, string>
+                {
+                    ["NewStatus"] = active ? "Activated" : "Deactivated",
+                    ["ChangeDetails"] = active
+                        ? "Your account has been reactivated and you can now sign in."
+                        : "Active browser sessions and running queries were terminated.",
+                    ["ActorEmail"] = actor.UserName
+                },
+                "/Account/Login",
+                broadcastWebhook: false);
+        }
         return OpResult.Success();
     }
 
@@ -425,6 +934,22 @@ public sealed class UserAdminService(
             userStatusCache?.Invalidate(userId);
             permissions?.Invalidate(userId: userId);
             await audit.TryWriteAsync(actor, "UserAdmin", "SetRole", "Success", $"{user.Email} -> {role}");
+            if (notifications is not null)
+            {
+                await notifications.NotifyTemplatedAsync(
+                    userId,
+                    "Workspace role updated",
+                    $"{actor.UserName} updated your workspace role to {role}.",
+                    EmailTemplateKeys.WorkspaceMembershipChanged,
+                    new Dictionary<string, string>
+                    {
+                        ["ActorEmail"] = actor.UserName,
+                        ["AssignedRole"] = role,
+                        ["ChangeSummary"] = "Workspace role updated"
+                    },
+                    "/dashboard",
+                    broadcastWebhook: false);
+            }
             return OpResult.Success();
         });
     }
@@ -485,7 +1010,25 @@ public sealed class RequestService(
         await db.SaveChangesAsync();
         var scopeStr = Security.ObjectScope.Format(schema, obj);
         await audit.TryWriteAsync(actor, "Request", "SubmitAccess", "Success", $"{req.Permissions} [{scopeStr}] {hours}h", databaseId, null, req.Id);
-        await notifications.NotifyRoleAsync(Roles.Admin, "New access request", $"{actor.UserName} requested {req.Permissions} on {scopeStr}.", "/admin/approvals", actor.UserId);
+        await notifications.NotifyRoleTemplatedAsync(
+            Roles.Admin,
+            "New access request",
+            $"{actor.UserName} requested {req.Permissions} on {scopeStr}.",
+            EmailTemplateKeys.AccessRequestSubmitted,
+            new Dictionary<string, string>
+            {
+                ["RequesterName"] = actor.UserName,
+                ["DatabaseName"] = targetDb?.Name ?? databaseId.ToString(),
+                ["Environment"] = targetDb?.Environment ?? "-",
+                ["Permissions"] = req.Permissions,
+                ["Scope"] = scopeStr,
+                ["Duration"] = $"{hours} hour(s)",
+                ["Ticket"] = req.Ticket ?? "-",
+                ["Justification"] = req.Justification
+            },
+            "/admin/approvals",
+            actor.UserId,
+            explicitTenantId: targetDb?.TenantId ?? actor.TenantId);
         return OpResult.Success(req.Id.ToString());
     }
 
@@ -512,14 +1055,17 @@ public sealed class RequestService(
                     return OpResult.Fail("Query Gate's internal database is strictly read-only. Only SELECT, VIEW DEFINITION, and EXPORT permissions can be granted.");
             }
         }
+        var reviewedDb = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking().FirstOrDefaultAsync(d => d.Id == req.DatabaseId);
         req.Status = approve ? RequestStatus.Approved : RequestStatus.Rejected;
         req.ReviewerId = actor.UserId;
         req.ReviewedAt = DateTimeOffset.UtcNow;
         req.Comments = comment;
+        DateTimeOffset? grantEnds = null;
         if (approve)
         {
             var now = DateTimeOffset.UtcNow;
             var ends = now.AddHours(hoursOverride ?? req.DurationHours ?? 24);
+            grantEnds = ends;
             foreach (var code in req.Permissions.Split(',', StringSplitOptions.RemoveEmptyEntries))
             {
                 db.PermissionGrants.Add(new PermissionGrant
@@ -536,7 +1082,23 @@ public sealed class RequestService(
         await db.SaveChangesAsync();
         if (approve) permissions?.Invalidate(userId: req.RequesterId, databaseId: req.DatabaseId);
         await audit.TryWriteAsync(actor, "Request", approve ? "ApproveAccess" : "RejectAccess", "Success", req.Permissions, req.DatabaseId, null, id);
-        await notifications.NotifyAsync(req.RequesterId, approve ? "Access approved" : "Access rejected", comment ?? (approve ? "Your access request was approved." : "Your access request was rejected."), "/access");
+        await notifications.NotifyTemplatedAsync(
+            req.RequesterId,
+            approve ? "Access approved" : "Access rejected",
+            comment ?? (approve ? "Your access request was approved." : "Your access request was rejected."),
+            approve ? EmailTemplateKeys.AccessRequestApproved : EmailTemplateKeys.AccessRequestRejected,
+            new Dictionary<string, string>
+            {
+                ["DatabaseName"] = reviewedDb?.Name ?? req.DatabaseId.ToString(),
+                ["Environment"] = reviewedDb?.Environment ?? "-",
+                ["Permissions"] = req.Permissions,
+                ["Scope"] = req.TargetScope,
+                ["ExpiresAt"] = grantEnds?.ToString("yyyy-MM-dd HH:mm:ss'Z'") ?? "-",
+                ["ReviewerName"] = actor.UserName,
+                ["Comment"] = string.IsNullOrWhiteSpace(comment) ? (approve ? "Approved." : "Rejected.") : comment
+            },
+            "/access",
+            explicitTenantId: req.TenantId);
         return OpResult.Success();
     }
 
@@ -577,7 +1139,22 @@ public sealed class RequestService(
         db.RequestStatusHistory.Add(new RequestStatusHistory { RequestType = "Script", RequestId = req.Id, Status = RequestStatus.Pending, ChangedBy = actor.UserName });
         await db.SaveChangesAsync();
         await audit.TryWriteAsync(actor, "Request", "SubmitScript", "Success", title, databaseId, null, req.Id);
-        await notifications.NotifyRoleAsync(Roles.Admin, "New script request", $"{actor.UserName}: {title}", "/admin/approvals", actor.UserId);
+        await notifications.NotifyRoleTemplatedAsync(
+            Roles.Admin,
+            "New script request",
+            $"{actor.UserName}: {title}",
+            EmailTemplateKeys.ScriptRequestSubmitted,
+            new Dictionary<string, string>
+            {
+                ["RequesterName"] = actor.UserName,
+                ["ScriptTitle"] = req.Title,
+                ["DatabaseName"] = targetDb?.Name ?? databaseId.ToString(),
+                ["Environment"] = targetDb?.Environment ?? "-",
+                ["Justification"] = req.Justification
+            },
+            "/admin/approvals",
+            actor.UserId,
+            explicitTenantId: targetDb?.TenantId ?? actor.TenantId);
         return OpResult.Success(req.Id.ToString());
     }
 
@@ -609,7 +1186,22 @@ public sealed class RequestService(
             maintenanceSignal?.TriggerAutoRun();
         }
         await audit.TryWriteAsync(actor, "Request", approve ? "ApproveScript" : "RejectScript", "Success", req.Title, req.DatabaseId, null, id);
-        await notifications.NotifyAsync(req.RequesterId, approve ? "Script approved" : "Script rejected", comment ?? req.Title, "/scripts");
+        await notifications.NotifyTemplatedAsync(
+            req.RequesterId,
+            approve ? "Script approved" : "Script rejected",
+            comment ?? req.Title,
+            approve ? EmailTemplateKeys.ScriptRequestApproved : EmailTemplateKeys.ScriptRequestRejected,
+            new Dictionary<string, string>
+            {
+                ["ScriptTitle"] = req.Title,
+                ["DatabaseName"] = targetDb?.Name ?? req.DatabaseId.ToString(),
+                ["Environment"] = targetDb?.Environment ?? "-",
+                ["ExecutionMode"] = req.AutoRun ? "Auto-run scheduled" : "Manual execution",
+                ["ReviewerName"] = actor.UserName,
+                ["Comment"] = string.IsNullOrWhiteSpace(comment) ? (approve ? "Approved." : "Rejected.") : comment
+            },
+            "/scripts",
+            explicitTenantId: req.TenantId);
         return OpResult.Success();
     }
 
@@ -641,7 +1233,20 @@ public sealed class RequestService(
             .SetProperty(r => r.AuditId, result.AuditId == 0 ? (long?)null : result.AuditId));
         db.RequestStatusHistory.Add(new RequestStatusHistory { RequestType = "Script", RequestId = id, Status = result.Ok ? RequestStatus.Executed : RequestStatus.Failed, ChangedBy = executor, Comment = summary });
         await db.SaveChangesAsync();
-        await notifications.NotifyAsync(req.RequesterId, result.Ok ? "Script executed" : "Script failed", $"{req.Title}: {summary}", "/scripts");
+        await notifications.NotifyTemplatedAsync(
+            req.RequesterId,
+            result.Ok ? "Script executed" : "Script failed",
+            $"{req.Title}: {summary}",
+            result.Ok ? EmailTemplateKeys.ScriptExecuted : EmailTemplateKeys.ScriptFailed,
+            new Dictionary<string, string>
+            {
+                ["ScriptTitle"] = req.Title,
+                ["DatabaseName"] = targetDb?.Name ?? req.DatabaseId.ToString(),
+                ["Executor"] = executor == "System" ? "System" : actor.UserName,
+                ["ResultSummary"] = summary
+            },
+            "/scripts",
+            explicitTenantId: req.TenantId);
         return result;
     }
 }

@@ -1109,7 +1109,7 @@ else
     {
         if (string.IsNullOrWhiteSpace(testEmailRecipient)) { Say("Please provide a recipient email address.", true); return; }
         smtpTesting = true; StateHasChanged();
-        var result = await Notifications.SendTestEmailAsync(testEmailRecipient.Trim());
+        var result = await Notifications.SendTestEmailAsync(testEmailRecipient.Trim(), appBaseUrl: Nav.BaseUri);
         smtpTesting = false;
         if (result.Ok) Say(result.Value ?? "Test email sent successfully.");
         else Say(result.Error ?? "Failed to send test email.", true);

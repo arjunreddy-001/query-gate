@@ -183,6 +183,7 @@ builder.Services.AddSingleton<ExecutionService>();
 builder.Services.AddSingleton<MetadataService>();
 builder.Services.AddSingleton<DatabaseToolsService>();
 builder.Services.AddSingleton<WebhookService>();
+builder.Services.AddSingleton<DbAccessManager.Services.Email.EmailTemplateService>();
 builder.Services.AddSingleton<NotificationService>();
 builder.Services.AddSingleton<DatabaseProviderFactory>();
 builder.Services.AddHttpClient();
