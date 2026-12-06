@@ -209,8 +209,9 @@ public sealed class TenantResolutionMiddleware(
             !path.StartsWithSegments("/api") &&
             !path.StartsWithSegments("/_blazor") &&
             path.Value != "/" &&
-            path.Value != "/not-found" &&
-            path.Value != "/documentation")
+            !path.Equals("/not-found", StringComparison.OrdinalIgnoreCase) &&
+            !path.Equals("/Error", StringComparison.OrdinalIgnoreCase) &&
+            !path.Equals("/documentation", StringComparison.OrdinalIgnoreCase))
         {
             var targetSlug = context.User.FindFirst("preferred_tenant_slug")?.Value
                 ?? context.Request.Cookies["QueryGate_DefaultWorkspace"]

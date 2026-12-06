@@ -1,6 +1,9 @@
+using System.Diagnostics;
 using System.Threading.Channels;
 using DbAccessManager.Data;
 using DbAccessManager.Security;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -11,14 +14,21 @@ public sealed class AppDbLoggerProvider : ILoggerProvider, ISupportExternalScope
 {
     private static readonly AsyncLocal<bool> _isWritingLog = new();
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IHttpContextAccessor? _httpContextAccessor;
+    private readonly ITenantContextAccessor? _tenantAccessor;
     private readonly Channel<AppLog> _channel;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _worker;
     private IExternalScopeProvider? _scopeProvider;
 
-    public AppDbLoggerProvider(IServiceScopeFactory scopeFactory)
+    public AppDbLoggerProvider(
+        IServiceScopeFactory scopeFactory,
+        IHttpContextAccessor? httpContextAccessor = null,
+        ITenantContextAccessor? tenantAccessor = null)
     {
         _scopeFactory = scopeFactory;
+        _httpContextAccessor = httpContextAccessor;
+        _tenantAccessor = tenantAccessor;
         _channel = Channel.CreateBounded<AppLog>(new BoundedChannelOptions(1000)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
@@ -30,7 +40,7 @@ public sealed class AppDbLoggerProvider : ILoggerProvider, ISupportExternalScope
 
     public ILogger CreateLogger(string categoryName)
     {
-        return new AppDbLogger(categoryName, _channel.Writer, () => _scopeProvider);
+        return new AppDbLogger(categoryName, _channel.Writer, () => _scopeProvider, _httpContextAccessor, _tenantAccessor);
     }
 
     public void SetScopeProvider(IExternalScopeProvider scopeProvider)
@@ -142,7 +152,9 @@ public sealed class AppDbLoggerProvider : ILoggerProvider, ISupportExternalScope
     private sealed class AppDbLogger(
         string categoryName,
         ChannelWriter<AppLog> writer,
-        Func<IExternalScopeProvider?> scopeProviderAccessor) : ILogger
+        Func<IExternalScopeProvider?> scopeProviderAccessor,
+        IHttpContextAccessor? httpContextAccessor,
+        ITenantContextAccessor? tenantAccessor) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull =>
             scopeProviderAccessor()?.Push(state);
@@ -174,13 +186,88 @@ public sealed class AppDbLoggerProvider : ILoggerProvider, ISupportExternalScope
                 _ => "Information"
             };
 
+            var formattedMessage = string.IsNullOrWhiteSpace(message) ? (exception?.Message ?? "Logged error") : message;
+            var exceptionText = exception?.ToString();
+            var endpoint = categoryName;
+            string? correlationId = Activity.Current?.Id;
+            string? userName = null;
+            var tenantId = tenantAccessor?.Current?.TenantId ?? Guid.Empty;
+
+            var http = httpContextAccessor?.HttpContext;
+            if (http is not null)
+            {
+                try
+                {
+                    if (!string.IsNullOrWhiteSpace(http.TraceIdentifier))
+                    {
+                        correlationId = http.TraceIdentifier;
+                    }
+                    userName = http.User?.Identity?.Name;
+                    var requestTarget = FormatRequestTarget(http);
+                    endpoint = $"{requestTarget} [{categoryName}]";
+
+                    if (logLevel >= LogLevel.Error)
+                    {
+                        var diagnostics = FormatRequestDiagnostics(http, requestTarget);
+                        exceptionText = string.IsNullOrEmpty(exceptionText)
+                            ? diagnostics
+                            : $"{diagnostics}\n{exceptionText}";
+
+                        if (!formattedMessage.Contains(requestTarget, StringComparison.Ordinal))
+                        {
+                            formattedMessage = $"{formattedMessage} ({requestTarget})";
+                        }
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    // HttpContext may already be disposed if logged from a detached background task.
+                }
+            }
+
             writer.TryWrite(new Data.AppLog
             {
                 Level = level,
-                Message = string.IsNullOrWhiteSpace(message) ? (exception?.Message ?? "Logged error") : message,
-                Exception = exception?.ToString(),
-                Endpoint = categoryName
+                Message = formattedMessage,
+                Exception = exceptionText,
+                Endpoint = endpoint,
+                CorrelationId = correlationId,
+                UserName = userName,
+                TenantId = tenantId
             });
+        }
+
+        private static string FormatRequestTarget(HttpContext http)
+        {
+            var method = http.Request.Method;
+            var currentPath = $"{http.Request.PathBase}{http.Request.Path}{http.Request.QueryString}";
+            var reExec = http.Features.Get<IStatusCodeReExecuteFeature>();
+            if (reExec is not null)
+            {
+                var origPath = $"{reExec.OriginalPathBase}{reExec.OriginalPath}{reExec.OriginalQueryString}";
+                if (!string.Equals(origPath, currentPath, StringComparison.Ordinal))
+                {
+                    return $"{method} {origPath} -> {currentPath}";
+                }
+            }
+
+            var exFeature = http.Features.Get<IExceptionHandlerPathFeature>();
+            if (exFeature is not null && !string.IsNullOrEmpty(exFeature.Path) && !string.Equals(exFeature.Path, http.Request.Path.Value, StringComparison.Ordinal))
+            {
+                var exOrigPath = $"{http.Request.PathBase}{exFeature.Path}";
+                return $"{method} {exOrigPath} -> {currentPath}";
+            }
+
+            return $"{method} {currentPath}";
+        }
+
+        private static string FormatRequestDiagnostics(HttpContext http, string requestTarget)
+        {
+            var remoteIp = http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var referer = http.Request.Headers.Referer.ToString();
+            var contentType = http.Request.ContentType ?? "none";
+            var endpointName = http.GetEndpoint()?.DisplayName ?? "none";
+            return $"[Request: {requestTarget} | Status: {http.Response.StatusCode} | Endpoint: {endpointName} | IP: {remoteIp} | ContentType: {contentType} | Referer: {(string.IsNullOrEmpty(referer) ? "none" : referer)}]";
         }
     }
 }

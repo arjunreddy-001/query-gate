@@ -50,6 +50,11 @@ builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<IdentityRedirectManager>();
 builder.Services.AddScoped<AuthenticationStateProvider, IdentityRevalidatingAuthenticationStateProvider>();
 builder.Services.AddHttpContextAccessor();
+builder.Services.AddAntiforgery(options =>
+{
+    // Ensure one consistent antiforgery cookie across root (/Account/*) and tenant-prefixed (/t/{slug}/*) paths.
+    options.Cookie.Path = "/";
+});
 builder.Services.AddMemoryCache();
 builder.Services.AddHttpClient();
 
@@ -224,7 +229,7 @@ app.Use(async (context, next) =>
                     ex.Message,
                     ex,
                     context.User.Identity?.Name,
-                    context.Request.Path,
+                    $"{context.Request.Method} {context.Request.PathBase}{context.Request.Path}{context.Request.QueryString}",
                     correlationId: context.TraceIdentifier);
             }
         }
@@ -243,6 +248,7 @@ else
     app.UseHsts();
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
+app.UseStatusCodePagesGuard();
 app.UseHttpsRedirection();
 app.UseResponseCompression();
 
@@ -252,6 +258,7 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
+app.UseAntiforgeryFailureHandling();
 
 app.MapStaticAssets();
 app.MapApi();
