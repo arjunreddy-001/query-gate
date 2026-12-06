@@ -27,10 +27,23 @@ window.dbamTour = (function () {
 
     var tour = null;
     var mobile = window.matchMedia("(max-width: 960px), (max-width: 1024px) and (pointer: coarse)").matches;
-    function report() {
+    function isMobileNavOpen() {
+      return document.documentElement.getAttribute("data-mobile-nav") === "open";
+    }
+    function setMobileNav(open) {
+      if (!mobile) return;
+      if (open && !isMobileNavOpen()) {
+        var toggle = document.querySelector("[data-mobile-nav-toggle]");
+        if (toggle) toggle.click();
+      } else if (!open && isMobileNavOpen()) {
+        var closeBtn = document.querySelector(".mobile-nav-close[data-mobile-nav-close]") || document.querySelector("[data-mobile-nav-close]");
+        if (closeBtn) closeBtn.click();
+      }
+    }
+    function report(navigated) {
       if (reported) return;
       reported = true;
-      ref.invokeMethodAsync("OnTourFinished");
+      ref.invokeMethodAsync("OnTourFinished", !!navigated);
     }
 
     var built = steps
@@ -67,20 +80,41 @@ window.dbamTour = (function () {
         if (s.action) {
           step.onHighlightStarted = function (el, activeStep) {
             if (cleanup) { cleanup(); cleanup = null; }
+            if (s.kind === "access") {
+              setMobileNav(true);
+              if (el && el.scrollIntoView) el.scrollIntoView({ block: "center" });
+            }
+            else if (s.finish) setMobileNav(false);
             activeStep.popover.showButtons = fulfilled() ? ["next", "previous", "close"] : ["previous", "close"];
             var clicked = false;
             var timer;
+            var moveTimer;
+            var navEl = document.getElementById("app-navigation");
+            var onNavTransitionEnd = null;
+            function finishAdvance() {
+              if (instance !== tour) return;
+              if (cleanup) { cleanup(); cleanup = null; }
+              tour.moveNext();
+            }
             function advance() {
               if (!clicked || !fulfilled() || instance !== tour) return;
               clicked = false;
-              if (cleanup) { cleanup(); cleanup = null; }
-              tour.moveNext();
+              var hasTransition = !mobile && s.kind === "sidebar" && navEl && parseFloat(getComputedStyle(navEl).transitionDuration) > 0;
+              if (hasTransition) {
+                onNavTransitionEnd = function (ev) {
+                  if (ev.target === navEl && ev.propertyName === "width") finishAdvance();
+                };
+                navEl.addEventListener("transitionend", onNavTransitionEnd);
+                moveTimer = setTimeout(finishAdvance, 240);
+                return;
+              }
+              finishAdvance();
             }
             var observer = new MutationObserver(function () {
               advance();
             });
             var handler = function () {
-              if (s.finish) { report(); stop(); return; }
+              if (s.finish) { report(true); stop(); return; }
               if (fulfilled()) return;
               clicked = true;
               timer = setTimeout(advance, 0);
@@ -89,6 +123,8 @@ window.dbamTour = (function () {
             el.addEventListener("click", handler);
             cleanup = function () {
               clearTimeout(timer);
+              clearTimeout(moveTimer);
+              if (navEl && onNavTransitionEnd) navEl.removeEventListener("transitionend", onNavTransitionEnd);
               observer.disconnect();
               el.removeEventListener("click", handler);
             };
@@ -101,9 +137,10 @@ window.dbamTour = (function () {
         return step;
       });
 
-    if (built.length === 0) { report(); return false; }
+    if (built.length === 0) { report(false); return false; }
 
     tour = lib({
+      animate: false,
       showProgress: true,
       allowClose: true,
       disableActiveInteraction: false,
@@ -114,10 +151,14 @@ window.dbamTour = (function () {
       doneBtnText: "Finish",
       progressText: "{{current}} of {{total}}",
       steps: built,
+      onCloseClick: function () {
+        report(false);
+        stop();
+      },
       onDestroyed: function () {
         if (cleanup) { cleanup(); cleanup = null; }
         instance = null;
-        report();
+        report(false);
       }
     });
     instance = tour;

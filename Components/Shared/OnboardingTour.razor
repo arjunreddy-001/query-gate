@@ -7,7 +7,7 @@
     [Parameter] public string UserId { get; set; } = "";
     [Parameter] public bool IsAdmin { get; set; }
     [Parameter] public bool MarkCompleted { get; set; } = true;
-    [Parameter] public EventCallback OnCompleted { get; set; }
+    [Parameter] public EventCallback<bool> OnCompleted { get; set; }
 
     private DotNetObjectReference<OnboardingTour>? self;
     private bool started;
@@ -36,13 +36,13 @@
         self = DotNetObjectReference.Create(this);
         var steps = BuildSteps().Select(s => new { element = s.Element, title = s.Title, body = s.Body, side = s.Side, action = s.Action, finish = s.Finish, kind = s.Kind });
         try { await JS.InvokeVoidAsync("dbamTour.start", steps, self); }
-        catch (JSException) { await FinishAsync(); }
+        catch (JSException) { await FinishAsync(false); }
     }
 
     [JSInvokable]
-    public async Task OnTourFinished() => await FinishAsync();
+    public async Task OnTourFinished(bool navigated = false) => await FinishAsync(navigated);
 
-    private async Task FinishAsync()
+    private async Task FinishAsync(bool navigated)
     {
         if (MarkCompleted && !string.IsNullOrEmpty(UserId))
         {
@@ -58,7 +58,7 @@
             }
             catch { /* non-fatal */ }
         }
-        await OnCompleted.InvokeAsync();
+        await OnCompleted.InvokeAsync(navigated);
     }
 
     public async ValueTask DisposeAsync()

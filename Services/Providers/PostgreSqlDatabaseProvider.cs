@@ -473,8 +473,8 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
 
         var list = new List<TableIndexInfo>();
         await using var cmd = new NpgsqlCommand(sql, conn) { CommandTimeout = 30 };
-        cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
-        cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+        cmd.Parameters.Add(new NpgsqlParameter("@schema", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)schema ?? DBNull.Value });
+        cmd.Parameters.Add(new NpgsqlParameter("@table", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)tableName ?? DBNull.Value });
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
@@ -529,8 +529,8 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
                   )
                 ORDER BY ns.nspname, tbl.relname, att.attname;";
             await using var cmd = new NpgsqlCommand(fkSql, conn) { CommandTimeout = 20 };
-            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            cmd.Parameters.Add(new NpgsqlParameter("@schema", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)schema ?? DBNull.Value });
+            cmd.Parameters.Add(new NpgsqlParameter("@table", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)tableName ?? DBNull.Value });
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
             {
@@ -575,8 +575,8 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
                 ORDER BY s.seq_tup_read DESC
                 LIMIT 20;";
             await using var cmd = new NpgsqlCommand(seqSql, conn) { CommandTimeout = 20 };
-            cmd.Parameters.AddWithValue("@schema", (object?)schema ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@table", (object?)tableName ?? DBNull.Value);
+            cmd.Parameters.Add(new NpgsqlParameter("@schema", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)schema ?? DBNull.Value });
+            cmd.Parameters.Add(new NpgsqlParameter("@table", NpgsqlTypes.NpgsqlDbType.Text) { Value = (object?)tableName ?? DBNull.Value });
             await using var r = await cmd.ExecuteReaderAsync(ct);
             while (await r.ReadAsync(ct))
             {

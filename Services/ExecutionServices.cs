@@ -744,6 +744,11 @@ public sealed class ExecutionService(
                 result.Outcome = "Cancelled";
                 result.Error = "Query cancelled.";
             }
+            catch (Exception) when (cts.IsCancellationRequested)
+            {
+                result.Outcome = "Cancelled";
+                result.Error = "Query cancelled.";
+            }
             catch (Exception ex)
             {
                 var provider = providers.GetProvider(database.Engine);

@@ -289,11 +289,11 @@
         return sql.Length > 80 ? sql[..77] + "…" : sql;
     }
 
-    private void OnOnboardingDone()
+    private void OnOnboardingDone(bool navigated)
     {
         showOnboarding = false;
         replayTour = false;
-        if (TourQuery == "1")
+        if (!navigated && TourQuery == "1")
             Nav.NavigateTo(Nav.GetUriWithQueryParameter("tour", (string?)null), replace: true);
     }
 }

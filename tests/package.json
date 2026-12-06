@@ -4,7 +4,15 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test sql-completion.test.cjs e2e/launch.test.cjs",
+    "test:tour": "dotnet run --project DbAccessManager.E2EHarness -- --tour",
+    "test:tour:watch": "dotnet run --project DbAccessManager.E2EHarness -- --tour --headed --slow-mo 500",
+    "test:workspace": "dotnet run --project DbAccessManager.E2EHarness -- --workspace",
+    "test:workspace:watch": "dotnet run --project DbAccessManager.E2EHarness -- --workspace --headed --slow-mo 500",
+    "test:e2e": "dotnet run --project DbAccessManager.E2EHarness -- --all",
+    "test:e2e:watch": "dotnet run --project DbAccessManager.E2EHarness -- --all --headed --slow-mo 500",
+    "test:browser": "node --test e2e/browser.test.cjs",
+    "test:browser:watch": "node e2e/run.cjs e2e/browser.test.cjs --headed --slow-mo 500"
   },
   "keywords": [],
   "author": "",

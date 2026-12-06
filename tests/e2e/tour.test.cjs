@@ -1,104 +1,267 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const { chromium } = require("playwright");
+const { launchBrowser } = require("./launch.cjs");
 
-const root = path.join(__dirname, "../..");
-const steps = [
-  { title: "Welcome", body: "Welcome" },
-  { element: "#app-navigation nav", title: "Navigation", body: "Navigation", kind: "navigation" },
-  { element: ".dashboard-db-card", title: "Databases", body: "Databases" },
-  { element: "[data-theme-toggle]", title: "Theme", body: "Theme" },
-  { element: ".topbar-cmd-btn", title: "Command palette", body: "Command palette" },
-  { element: "[data-nav-toggle]", title: "Pin the sidebar", body: "Pin", action: "Pin", kind: "sidebar" },
-  { element: "[data-nav-group-toggle]", title: "Administration", body: "Access", action: "Expand", kind: "access" },
-  { element: ".hero-actions a", title: "Ready", body: "Ready", action: "Finish", finish: true },
-];
+const BASE_URL = process.env.QUERY_GATE_URL || "http://127.0.0.1:5176";
+const ADMIN_EMAIL = process.env.E2E_ADMIN_EMAIL || "e2e-admin@querygate.test";
+const ADMIN_PASSWORD =
+  process.env.E2E_ADMIN_PASSWORD || "E2eAdmin!Pass1234";
 
-test("product tour works with desktop and mobile navigation", async (t) => {
-  const browser = await chromium.launch({ headless: true });
+async function login(page, email, password) {
+  await page.goto(`${BASE_URL}/Account/Login`, {
+    waitUntil: "domcontentloaded",
+    timeout: 20000,
+  });
+  await page.locator("#email").fill(email);
+  await page.locator("#password").fill(password);
+  await Promise.all([
+    page.waitForURL((url) => !url.pathname.includes("/Account/Login"), {
+      timeout: 20000,
+    }),
+    page.locator("button[type='submit'].btn-primary").click(),
+  ]);
+  await page
+    .locator(".dashboard-db-card")
+    .waitFor({ state: "visible", timeout: 20000 });
+}
+
+async function replayTourFromMenu(page) {
+  const isMobileNavOpen = await page.evaluate(
+    () => document.documentElement.getAttribute("data-mobile-nav") === "open",
+  );
+  if (isMobileNavOpen) {
+    await page.locator(".mobile-nav-close[data-mobile-nav-close]").click();
+    await page.waitForFunction(
+      () => document.documentElement.getAttribute("data-mobile-nav") !== "open",
+      { timeout: 5000 },
+    );
+  }
+  await page.locator("details.topbar-user summary").click();
+  const tourLink = page.locator("details.topbar-user a[href*='tour=1']");
+  await tourLink.waitFor({ state: "visible", timeout: 10000 });
+  await tourLink.click();
+  await page
+    .locator(".driver-popover-title")
+    .getByText("Welcome to Query Gate", { exact: true })
+    .waitFor({ state: "visible", timeout: 15000 });
+}
+
+async function runTourStepThrough(page, mobile, expectAutoStart) {
+  const title = page.locator(".driver-popover-title");
+  const next = page.locator(".driver-popover-next-btn");
+  const prev = page.locator(".driver-popover-prev-btn");
+  const closeBtn = page.locator(".driver-popover-close-btn");
+
+  if (expectAutoStart) {
+    await title
+      .getByText("Welcome to Query Gate", { exact: true })
+      .waitFor({ state: "visible", timeout: 20000 });
+  } else {
+    const autoStarted = await title
+      .waitFor({ state: "visible", timeout: 4000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!autoStarted) {
+      await replayTourFromMenu(page);
+    }
+  }
+
+  for (const expected of [
+    "Welcome to Query Gate",
+    "Your navigation",
+    "Your databases",
+    "Make it yours",
+    "Jump anywhere",
+  ]) {
+    await title.getByText(expected, { exact: true }).waitFor({
+      state: "visible",
+      timeout: 10000,
+    });
+    if (expected === "Make it yours") {
+      const beforeTheme = await page.evaluate(() =>
+        document.documentElement.getAttribute("data-theme"),
+      );
+      await page.locator("[data-theme-toggle]").click();
+      await page.waitForFunction(
+        (prevTheme) =>
+          document.documentElement.getAttribute("data-theme") !== prevTheme,
+        beforeTheme,
+        { timeout: 5000 },
+      );
+      assert.equal(await title.innerText(), "Make it yours");
+    }
+    await next.click();
+  }
+
+  const sidebarTitle = mobile ? "Open the sidebar" : "Pin the sidebar";
+  await title
+    .getByText(sidebarTitle, { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+  assert.equal(
+    await page.locator(".driver-popover-progress-text").innerText(),
+    "6 of 8",
+  );
+  assert.equal(await next.isVisible(), false);
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await title.innerText(), sidebarTitle);
+
+  await page
+    .locator(mobile ? "[data-mobile-nav-toggle]" : "[data-nav-toggle]")
+    .click();
+  if (mobile) {
+    await page.waitForFunction(
+      () => document.documentElement.getAttribute("data-mobile-nav") === "open",
+      { timeout: 5000 },
+    );
+  } else {
+    await page.waitForFunction(
+      () => document.documentElement.getAttribute("data-nav") === "pinned",
+      { timeout: 5000 },
+    );
+  }
+
+  await title
+    .getByText("Administration", { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+  assert.equal(await next.isVisible(), false);
+
+  await page.locator("[data-nav-group-toggle]").first().click();
+  await title
+    .getByText("You are ready", { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+
+  if (mobile) {
+    await page.waitForFunction(
+      () => document.documentElement.getAttribute("data-mobile-nav") !== "open",
+      { timeout: 5000 },
+    );
+  }
+
+  await prev.click();
+  await title
+    .getByText("Administration", { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+  if (mobile) {
+    const mobileOpen = await page.evaluate(
+      () => document.documentElement.getAttribute("data-mobile-nav") === "open",
+    );
+    assert.equal(mobileOpen, true);
+  }
+  assert.equal(await next.isVisible(), true);
+
+  await prev.click();
+  await title
+    .getByText(sidebarTitle, { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+  assert.equal(await next.isVisible(), true);
+
+  await closeBtn.click();
+  await title.waitFor({ state: "hidden", timeout: 10000 });
+  await page.waitForFunction(
+    () => !window.location.search.includes("tour=1"),
+    null,
+    { timeout: 10000 },
+  );
+
+  if (expectAutoStart) {
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
+    await page
+      .locator(".dashboard-db-card")
+      .waitFor({ state: "visible", timeout: 20000 });
+    await page.waitForTimeout(1200);
+    assert.equal(
+      await title.count(),
+      0,
+      "Completed tour must not auto-start after reload",
+    );
+  }
+
+  await replayTourFromMenu(page);
+  for (const expected of [
+    "Welcome to Query Gate",
+    "Your navigation",
+    "Your databases",
+    "Make it yours",
+    "Jump anywhere",
+  ]) {
+    await title.getByText(expected, { exact: true }).waitFor({
+      state: "visible",
+      timeout: 10000,
+    });
+    await next.click();
+  }
+
+  await title
+    .getByText(sidebarTitle, { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+  if (await next.isVisible()) {
+    await next.click();
+  } else {
+    await page
+      .locator(mobile ? "[data-mobile-nav-toggle]" : "[data-nav-toggle]")
+      .click();
+  }
+
+  await title
+    .getByText("Administration", { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+  if (await next.isVisible()) {
+    await next.click();
+  } else {
+    await page.locator("[data-nav-group-toggle]").first().click();
+  }
+
+  await title
+    .getByText("You are ready", { exact: true })
+    .waitFor({ state: "visible", timeout: 10000 });
+
+  const finishCta = page.locator(".hero-actions a.btn-primary");
+  await finishCta.waitFor({ state: "visible", timeout: 10000 });
+  await Promise.all([
+    page.waitForURL(
+      (url) =>
+        url.pathname.endsWith("/query") || url.pathname.endsWith("/access"),
+      { timeout: 20000 },
+    ),
+    finishCta.click(),
+  ]);
+  await title.waitFor({ state: "hidden", timeout: 10000 });
+}
+
+test("Query Gate product tour works end-to-end on desktop and mobile", async (t) => {
+  const browser = await launchBrowser();
   t.after(() => browser.close());
 
-  for (const mobile of [false, true]) {
-    await t.test(mobile ? "mobile menu" : "desktop pin", async () => {
-      const page = await browser.newPage({ viewport: { width: mobile ? 390 : 1280, height: 800 } });
-      try {
-        await page.setContent(`
-          <style>
-            #app-navigation { width: 200px; }
-            [data-mobile-nav-toggle] { display: none; }
-            @media (max-width: 960px) {
-              [data-mobile-nav-toggle] { display: block; }
-              #app-navigation { display: none; }
-              html[data-mobile-nav="open"] #app-navigation { display: block; }
-              [data-nav-toggle] { display: none; }
-            }
-          </style>
-          <button data-mobile-nav-toggle>Menu</button>
-          <aside id="app-navigation"><nav><button data-nav-group-toggle>Access</button></nav>
-            <button data-nav-toggle>Pin</button></aside>
-          <button data-theme-toggle>Theme</button>
-          <button class="topbar-cmd-btn">Commands</button>
-          <div class="dashboard-db-card">Databases</div>
-          <div class="hero-actions"><a href="#query">Open</a></div>
-        `);
-        await page.addStyleTag({ path: path.join(root, "wwwroot/lib/driver/driver.css") });
-        await page.addScriptTag({ path: path.join(root, "wwwroot/lib/driver/driver.js.iife.js") });
-        await page.addScriptTag({ path: path.join(root, "wwwroot/js/tour.js") });
-        await page.evaluate((tourSteps) => {
-          window.completed = 0;
-          window.startTour = () => window.dbamTour.start(tourSteps, { invokeMethodAsync: () => { window.completed++; } });
-          document.addEventListener("click", (event) => {
-            if (event.target.matches("[data-nav-toggle]")) document.documentElement.setAttribute("data-nav", "pinned");
-            if (event.target.matches("[data-mobile-nav-toggle]")) document.documentElement.setAttribute("data-mobile-nav", "open");
-            if (event.target.matches("[data-nav-group-toggle]")) {
-              setTimeout(() => event.target.classList.add("open"), 350);
-            }
-          });
-          window.startTour();
-        }, steps);
-
-        const title = page.locator(".driver-popover-title");
-        const next = page.locator(".driver-popover-next-btn");
-        for (const expected of ["Welcome", "Navigation", "Databases", "Theme", "Command palette"]) {
-          await title.getByText(expected, { exact: true }).waitFor();
-          if (expected === "Theme") {
-            await page.locator("[data-theme-toggle]").click();
-            assert.equal(await title.innerText(), "Theme");
-          }
-          await next.click();
-        }
-        await title.getByText(mobile ? "Open the sidebar" : "Pin the sidebar", { exact: true }).waitFor();
-        assert.equal(await page.locator(".driver-popover-progress-text").innerText(), "6 of 8");
-        assert.equal(await next.isVisible(), false);
-        await page.keyboard.press("ArrowRight");
-        assert.equal(await title.innerText(), mobile ? "Open the sidebar" : "Pin the sidebar");
-        await page.locator(mobile ? "[data-mobile-nav-toggle]" : "[data-nav-toggle]").click();
-        await title.getByText("Administration", { exact: true }).waitFor();
-        assert.equal(await next.isVisible(), false);
-        await page.locator("[data-nav-group-toggle]").click();
-        await title.getByText("Ready", { exact: true }).waitFor();
-        await page.locator(".driver-popover-prev-btn").click();
-        await title.getByText("Administration", { exact: true }).waitFor();
-        assert.equal(await next.isVisible(), true);
-        await page.locator(".driver-popover-prev-btn").click();
-        await title.getByText(mobile ? "Open the sidebar" : "Pin the sidebar", { exact: true }).waitFor();
-        assert.equal(await next.isVisible(), true);
-        await page.locator(".driver-popover-close-btn").click();
-        await page.waitForFunction(() => window.completed === 1);
-        await page.evaluate(() => window.startTour());
-        await title.getByText("Welcome", { exact: true }).waitFor();
-        for (const expected of ["Welcome", "Navigation", "Databases", "Theme", "Command palette",
-          mobile ? "Open the sidebar" : "Pin the sidebar", "Administration"]) {
-          await title.getByText(expected, { exact: true }).waitFor();
-          await next.click();
-        }
-        await title.getByText("Ready", { exact: true }).waitFor();
-        await page.locator(".hero-actions a").click();
-        await page.waitForFunction(() => window.completed === 2);
-      } finally {
-        await page.close();
-      }
+  await t.test("desktop flow", async () => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      ignoreHTTPSErrors: true,
     });
-  }
+    const page = await context.newPage();
+    try {
+      await login(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+      const isFreshUser = await page
+        .locator(".driver-popover-title")
+        .waitFor({ state: "visible", timeout: 4000 })
+        .then(() => true)
+        .catch(() => false);
+      await runTourStepThrough(page, false, isFreshUser);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await t.test("mobile flow", async () => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 800 },
+      ignoreHTTPSErrors: true,
+    });
+    const page = await context.newPage();
+    try {
+      await login(page, ADMIN_EMAIL, ADMIN_PASSWORD);
+      await runTourStepThrough(page, true, false);
+    } finally {
+      await context.close();
+    }
+  });
 });

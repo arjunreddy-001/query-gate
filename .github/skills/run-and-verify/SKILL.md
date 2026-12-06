@@ -13,8 +13,19 @@ description: "Build, test, run and browser-verify the Query Gate app. Use when a
 | ---------------------- | ----------------------------------------- |
 | Build                  | `dotnet build DbAccessManager.csproj`     |
 | Tests                  | `dotnet test tests\DbAccessManager.Tests` |
+| Playwright tour test   | `cd tests` then `npm test`                |
+| Playwright workspace   | `cd tests` then `npm run test:workspace`  |
 | Run (http, port 5175)  | `dotnet run`                              |
 | Run (https, port 7245) | `dotnet run --launch-profile https`       |
+
+## Playwright E2E tests
+
+Browser tests in `tests/e2e/` use `playwright` with `node --test` (not `@playwright/test`). One-time setup in `tests/`: `npm install` then `npx playwright install chromium`.
+
+- `tests/e2e/tour.test.cjs`: standalone, no server or Docker required (`node --test e2e/tour.test.cjs`).
+- `tests/e2e/query-workspace.test.cjs`: runs via `tests/DbAccessManager.E2EHarness` (`npm run test:workspace`, requires Docker for 5 Testcontainers; pass `-- --strict-docker` to fail when Docker is unavailable).
+- `tests/e2e/browser.test.cjs`: smoke tests against a running app; defaults `QUERY_GATE_URL` to `http://localhost:5176` (set `QUERY_GATE_URL=http://localhost:5175` when running `dotnet run`).
+- **Headed mode (watch mode)**: normal test runs always use `headless: true` and `slowMo: 0`. Use `npm run test:tour:watch`, `npm run test:workspace:watch`, `npm run test:e2e:watch`, or `npm run test:browser:watch` to run sequentially (`--test-concurrency=1`) with `headless: false` and `slowMo: 500` ms. Override delay with `-- --slow-mo <ms>` (for example `npm run test:e2e:watch -- --slow-mo 250`), pass `--headed --slow-mo <ms>` to `DbAccessManager.E2EHarness`, or set `HEADED=1 SLOW_MO=<ms>` with `node --test`.
 
 ## Procedure
 

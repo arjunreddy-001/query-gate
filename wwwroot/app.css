@@ -2503,84 +2503,41 @@ kbd {
     overscroll-behavior: contain;
     box-shadow: var(--shadow-lg);
   }
-  .sidebar.mobile-open,
-  html[data-mobile-nav="open"] .sidebar,
-  html[data-nav="compact"] .sidebar.mobile-open:hover,
-  html[data-nav="compact"] html[data-mobile-nav="open"] .sidebar:hover,
-  html[data-nav="compact"] .sidebar.mobile-open:has(:focus-visible),
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:has(:focus-visible) {
+  #app-navigation.mobile-open,
+  html[data-mobile-nav="open"] #app-navigation {
     display: flex;
   }
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .lbl,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .lbl {
+  #app-navigation.mobile-open .lbl,
+  html[data-mobile-nav="open"] #app-navigation .lbl {
     display: inline;
   }
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .brand,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .brand {
+  #app-navigation.mobile-open .brand,
+  html[data-mobile-nav="open"] #app-navigation .brand {
     justify-content: flex-start;
     padding: 4px 3px 12px;
     gap: 11px;
   }
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .sidebar-brand,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .sidebar-brand {
+  #app-navigation.mobile-open .sidebar-brand,
+  html[data-mobile-nav="open"] #app-navigation .sidebar-brand {
     justify-content: space-between;
   }
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .nav-item,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .nav-item,
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .pin-btn,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .pin-btn {
+  #app-navigation.mobile-open .nav-item,
+  html[data-mobile-nav="open"] #app-navigation .nav-item,
+  #app-navigation.mobile-open .pin-btn,
+  html[data-mobile-nav="open"] #app-navigation .pin-btn {
     justify-content: flex-start;
     padding: 7px 11px;
     gap: 12px;
   }
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .nav-section,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .nav-section {
+  #app-navigation.mobile-open .nav-section,
+  html[data-mobile-nav="open"] #app-navigation .nav-section {
     font-size: 0.68rem;
     padding: 12px 12px 4px;
     margin-top: 0;
     border: 0;
   }
-  html[data-nav="compact"]
-    .sidebar.mobile-open:not(:hover):not(:has(:focus-visible))
-    .nav-item
-    .count,
-  html[data-nav="compact"]
-    html[data-mobile-nav="open"]
-    .sidebar:not(:hover):not(:has(:focus-visible))
-    .nav-item
-    .count {
+  #app-navigation.mobile-open .nav-item .count,
+  html[data-mobile-nav="open"] #app-navigation .nav-item .count {
     position: static;
     font-size: inherit;
     min-width: 0;

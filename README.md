@@ -30,6 +30,16 @@ The schema was regenerated as a single `InitialSchema` migration. If you applied
 
 Full usage documentation: [docs/USER-GUIDE.md](./docs/USER-GUIDE.md). Admin quick reference: [docs/ADMIN-CHEATSHEET.md](./docs/ADMIN-CHEATSHEET.md).
 
+## Tests
+
+Run the .NET unit and integration tests:
+
+```bash
+dotnet test tests/DbAccessManager.Tests/DbAccessManager.Tests.csproj
+```
+
+For Playwright end-to-end browser tests (setup, test suites, Docker harness, and headed mode), see [CONTRIBUTING.md](./CONTRIBUTING.md#playwright-e2e-tests).
+
 ## Configuration
 
 | Key                                    | Purpose                                                                                                                       |
