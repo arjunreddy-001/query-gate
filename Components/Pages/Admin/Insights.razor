@@ -78,6 +78,7 @@ else
             <div class="card-pad stack" style="gap:14px">
                 <BarTrendChart Data="@data.DailyTrend"
                                Height="150"
+                               DialogTitle="@($"Workspace Execution & Security Trend ({(windowDays == 1 ? "24h" : $"{windowDays}d")})")"
                                EmptyText="No query or script executions recorded in this window."
                                AriaLabel="Workspace daily execution trend" />
                 <div>

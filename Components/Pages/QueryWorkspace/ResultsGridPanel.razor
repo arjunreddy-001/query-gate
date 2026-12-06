@@ -451,10 +451,43 @@
                         }
                     </select>
 
-                    <button class="btn btn-sm" type="button" @onclick="OnRefreshChart" style="margin-left:auto"><Icon Name="refresh" />Refresh Chart</button>
+                    <div class="row-inline" style="margin-left:auto;gap:6px">
+                        <button class="btn btn-sm" type="button" @onclick="OnRefreshChart"><Icon Name="refresh" />Refresh Chart</button>
+                        <button class="btn btn-sm" type="button" title="Maximize chart in dialog" @onclick="() => OnSetChartDialogOpen.InvokeAsync(true)"><Icon Name="maximize" />Expand</button>
+                    </div>
                 </div>
                 <div id="query-result-chart" class="chart-svg-wrap"></div>
             </div>
+            <ChartDialogModal IsOpen="ChartDialogOpen"
+                              Title="Visual Query Chart"
+                              Subtitle="@($"{rs.Rows.Count:N0} row(s)")"
+                              OnClose="() => OnSetChartDialogOpen.InvokeAsync(false)"
+                              OnFullScreenChanged="_ => OnRefreshChart.InvokeAsync()">
+                <HeaderActions>
+                    <select class="form-control" aria-label="Chart Type" style="width:120px;height:28px;font-size:12px" value="@ChartType" @onchange="e => OnChartTypeChanged.InvokeAsync(e.Value?.ToString() ?? ChartType)">
+                        <option value="bar">Bar Chart</option>
+                        <option value="line">Line Chart</option>
+                        <option value="area">Area Chart</option>
+                        <option value="donut">Donut Chart</option>
+                    </select>
+                    <select class="form-control" aria-label="Category X-Axis" style="width:140px;height:28px;font-size:12px" value="@ChartCatCol" @onchange="e => { if (int.TryParse(e.Value?.ToString(), out var c)) return OnChartCatColChanged.InvokeAsync(c); return Task.CompletedTask; }">
+                        @for (var c = 0; c < rs.Columns.Count; c++)
+                        {
+                            <option value="@c">@rs.Columns[c]</option>
+                        }
+                    </select>
+                    <select class="form-control" aria-label="Values Y-Axis" style="width:140px;height:28px;font-size:12px" value="@ChartValCol" @onchange="e => { if (int.TryParse(e.Value?.ToString(), out var v)) return OnChartValColChanged.InvokeAsync(v); return Task.CompletedTask; }">
+                        @for (var c = 0; c < rs.Columns.Count; c++)
+                        {
+                            <option value="@c">@rs.Columns[c]</option>
+                        }
+                    </select>
+                    <button class="btn btn-sm" type="button" title="Refresh chart" @onclick="OnRefreshChart"><Icon Name="refresh" /></button>
+                </HeaderActions>
+                <ChildContent>
+                    <div id="query-result-chart-dialog" class="chart-svg-wrap chart-dialog-svg-wrap"></div>
+                </ChildContent>
+            </ChartDialogModal>
         }
     }
 </div>
@@ -505,6 +538,8 @@
     [Parameter] public EventCallback<object?> OnCopyCell { get; set; }
     [Parameter] public EventCallback<object?> OnOpenCellInspector { get; set; }
     [Parameter] public EventCallback OnRefreshChart { get; set; }
+    [Parameter] public bool ChartDialogOpen { get; set; }
+    [Parameter] public EventCallback<bool> OnSetChartDialogOpen { get; set; }
     [Parameter] public Func<string, string> OutcomeClass { get; set; } = _ => "";
 
     private string gridFilterInput = "";

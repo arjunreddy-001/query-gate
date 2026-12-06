@@ -1030,6 +1030,11 @@ window.dbam = (function () {
     setMetadata: function (objects) {
       metadata = objects || [];
     },
+    focusAndSelect: function (el) {
+      if (!el) return;
+      el.focus();
+      if (typeof el.select === "function") el.select();
+    },
   };
 })();
 

@@ -9,171 +9,197 @@
         <button class="tab @(Side == "history" ? "active" : "")" @onclick='() => OnSwitchSide.InvokeAsync("history")'>History</button>
         <button class="mobile-panel-close icon-btn sm" type="button" aria-label="Close workspace panel" @onclick="OnToggleSide"><Icon Name="x" /></button>
     </div>
-    <div class="scroll">
+    <div class="oe-body">
         @if (Side == "explorer")
         {
-            <div class="stack" style="margin-bottom:8px">
-                <div class="row-inline">
-                    <input type="search" placeholder="Filter objects…" value="@filterInput" @oninput="OnFilterInput" />
-                    <label class="check small" title="Search columns as well"><input type="checkbox" @bind="searchColumns" />Cols</label>
-                    <label class="check small" title="Use typo-tolerant fuzzy search"><input type="checkbox" @bind="fuzzySearch" />Fuzzy</label>
-                    <button class="icon-btn sm @(groupBySchema ? "active" : "")" title="Group objects by database schema (e.g. dbo, sales)" aria-label="Group objects by schema" @onclick="() => groupBySchema = !groupBySchema" style="flex:none"><Icon Name="folder" /></button>
-                    <button class="icon-btn sm" title="Refresh" @onclick="OnRefreshMetadata" style="flex:none"><Icon Name="refresh" /></button>
-                    <button class="icon-btn sm" title="Indexes &amp; Missing Index Advisor" @onclick="() => OnOpenIndexes.InvokeAsync(null)" style="flex:none"><Icon Name="layers" /></button>
-                    <button class="icon-btn sm" title="Entity-Relationship (ER) Diagram" @onclick="() => OnOpenErDiagram.InvokeAsync(null)" style="flex:none"><Icon Name="grid" /></button>
-                </div>
-                <div class="row-inline obj-filters">
-                    <button class="icon-btn sm obj-filter @(objectTypeFilter == "All" ? "active" : "")" title="All" @onclick='() => objectTypeFilter = "All"'><Icon Name="list" /></button>
-                    <button class="icon-btn sm obj-filter @(objectTypeFilter == "Table" ? "active" : "")" title="Tables" @onclick='() => objectTypeFilter = "Table"'><Icon Name="table" /></button>
-                    <button class="icon-btn sm obj-filter @(objectTypeFilter == "View" ? "active" : "")" title="Views" @onclick='() => objectTypeFilter = "View"'><Icon Name="eye" /></button>
-                    <button class="icon-btn sm obj-filter @(objectTypeFilter == "Procedure" ? "active" : "")" title="Procedures" @onclick='() => objectTypeFilter = "Procedure"'><Icon Name="code" /></button>
-                    <button class="icon-btn sm obj-filter @(objectTypeFilter == "Function" ? "active" : "")" title="Functions" @onclick='() => objectTypeFilter = "Function"'><Icon Name="function" /></button>
+            <div class="oe-sticky-head">
+                <div class="oe-toolbar">
+                    <div class="oe-search-row">
+                        <input type="search" placeholder="Filter objects…" value="@filterInput" @oninput="OnFilterInput" />
+                    </div>
+                    <div class="oe-controls-row">
+                        <label class="oe-check @(searchColumns ? "active" : "")" title="Search columns as well"><input type="checkbox" @bind="searchColumns" /><span>Cols</span></label>
+                        <label class="oe-check @(fuzzySearch ? "active" : "")" title="Use typo-tolerant fuzzy search"><input type="checkbox" @bind="fuzzySearch" /><span>Fuzzy</span></label>
+                        <button type="button" class="icon-btn sm" title="Refresh metadata" aria-label="Refresh metadata" @onclick="OnRefreshMetadata"><Icon Name="refresh" /></button>
+                        <button type="button" class="icon-btn sm oe-tool-group @(groupBySchema ? "active" : "")" title="Group objects by database schema (e.g. dbo, sales)" aria-label="Group objects by schema" @onclick="() => groupBySchema = !groupBySchema"><Icon Name="folder" /></button>
+                        <button type="button" class="icon-btn sm oe-tool-indexes" title="Indexes &amp; Missing Index Advisor" aria-label="Indexes and Missing Index Advisor" @onclick="() => OnOpenIndexes.InvokeAsync(null)"><Icon Name="layers" /></button>
+                        <button type="button" class="icon-btn sm oe-tool-er" title="Entity-Relationship (ER) Diagram" aria-label="Entity-Relationship Diagram" @onclick="() => OnOpenErDiagram.InvokeAsync(null)"><Icon Name="grid" /></button>
+                        <div class="oe-more-wrap">
+                            <button type="button" class="icon-btn sm @(oeMoreOpen ? "active" : "")" title="More explorer actions" aria-label="More explorer actions" aria-expanded="@(oeMoreOpen ? "true" : "false")" @onclick="() => oeMoreOpen = !oeMoreOpen"><Icon Name="more-horizontal" /></button>
+                            @if (oeMoreOpen)
+                            {
+                                <div class="ws-bar-overflow-backdrop" @onclick="() => oeMoreOpen = false"></div>
+                                <div class="ws-bar-overflow-menu oe-more-menu">
+                                    <button type="button" class="ws-overflow-item oe-menu-group @(groupBySchema ? "active" : "")" @onclick="() => { groupBySchema = !groupBySchema; oeMoreOpen = false; }"><Icon Name="folder" /><span>Group by schema</span></button>
+                                    <button type="button" class="ws-overflow-item oe-menu-indexes" @onclick="async () => { oeMoreOpen = false; await OnOpenIndexes.InvokeAsync(null); }"><Icon Name="layers" /><span>Indexes &amp; Advisor</span></button>
+                                    <button type="button" class="ws-overflow-item oe-menu-er" @onclick="async () => { oeMoreOpen = false; await OnOpenErDiagram.InvokeAsync(null); }"><Icon Name="grid" /><span>ER Diagram</span></button>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    <div class="row-inline obj-filters">
+                        <button class="icon-btn sm obj-filter @(objectTypeFilter == "All" ? "active" : "")" title="All" @onclick='() => objectTypeFilter = "All"'><Icon Name="list" /></button>
+                        <button class="icon-btn sm obj-filter @(objectTypeFilter == "Table" ? "active" : "")" title="Tables" @onclick='() => objectTypeFilter = "Table"'><Icon Name="table" /></button>
+                        <button class="icon-btn sm obj-filter @(objectTypeFilter == "View" ? "active" : "")" title="Views" @onclick='() => objectTypeFilter = "View"'><Icon Name="eye" /></button>
+                        <button class="icon-btn sm obj-filter @(objectTypeFilter == "Procedure" ? "active" : "")" title="Procedures" @onclick='() => objectTypeFilter = "Procedure"'><Icon Name="code" /></button>
+                        <button class="icon-btn sm obj-filter @(objectTypeFilter == "Function" ? "active" : "")" title="Functions" @onclick='() => objectTypeFilter = "Function"'><Icon Name="function" /></button>
+                    </div>
                 </div>
             </div>
-            @if (MetaLoading)
-            {
-                <div class="stack"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
-            }
-            else if (MetaError is not null)
-            {
-                <div class="alert bad small">@MetaError</div>
-            }
-            else
-            {
-                var rows = GetExplorerRows();
-                if (rows.Count == 0)
+            <div class="scroll oe-list-scroll">
+                @if (MetaLoading)
                 {
-                    <div class="muted small" style="padding:8px">No objects.</div>
+                    <div class="stack"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+                }
+                else if (MetaError is not null)
+                {
+                    <div class="alert bad small">@MetaError</div>
                 }
                 else
                 {
-                    <Virtualize Items="rows" Context="row" ItemSize="26" OverscanCount="10">
-                        @if (row.Kind == ExplorerRowKind.SchemaHeader)
-                        {
-                            var schemaKey = row.Key;
-                            <div @key="schemaKey" class="tree-item" style="font-weight:700;background:var(--bg-sunken)" @onclick="() => OnToggleExpand.InvokeAsync(schemaKey)">
-                                <button class="tree-chevron-btn" @onclick:stopPropagation @onclick="() => OnToggleExpand.InvokeAsync(schemaKey)" title="Toggle schema">
-                                    <Icon Name="@(row.IsExpanded ? "chevron-down" : "chevron-right")" />
-                                </button>
-                                <Icon Name="folder" />
-                                <span>@row.Label</span>
-                                <span class="faint small" style="margin-left:auto;font-size:10px">@row.ChildCount</span>
-                            </div>
-                        }
-                        else if (row.Kind == ExplorerRowKind.ObjectItem && row.Object is not null)
-                        {
-                            var o = row.Object;
-                            var key = row.Key;
-                            <div @key="key"
-                                 class="tree-item"
-                                 style="@(row.Indented ? "padding-left:20px" : "")"
-                                 @onclick="() => OnInsertSelect.InvokeAsync(o)"
-                                 @ondblclick="() => OnToggleExpand.InvokeAsync(key)"
-                                 @ondblclick:stopPropagation
-                                 @oncontextmenu="e => OnOpenObjectContextMenu.InvokeAsync((e, o))"
-                                 @oncontextmenu:preventDefault
-                                 title="Click: SELECT TOP 100 · Right-click: Menu · Double-click: Columns">
-                                <button class="tree-chevron-btn" @onclick:stopPropagation @onclick="() => OnToggleExpand.InvokeAsync(key)" title="Toggle columns">
-                                    <Icon Name="@(row.IsExpanded ? "chevron-down" : "chevron-right")" />
-                                </button>
-                                <Icon Name="@GetObjectIcon(o.Type)" />
-                                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@key">@row.Label</span>
-                                <button type="button" class="icon-btn sm tree-touch-menu-btn" title="Object actions" aria-label="Object actions for @key" @onclick:stopPropagation @onclick="e => OnOpenObjectContextMenu.InvokeAsync((e, o))"><Icon Name="more-horizontal" /></button>
-                            </div>
-                        }
-                        else
-                        {
-                            var colName = row.Label;
-                            var parentObj = row.Object;
-                            <div @key="row.Key"
-                                 class="tree-col"
-                                 style="@(row.Indented ? "padding-left:34px;cursor:pointer" : "cursor:pointer")"
-                                 @onclick="() => OnCopyColumn.InvokeAsync(colName)"
-                                 @oncontextmenu="e => parentObj is not null ? OnOpenColumnContextMenu.InvokeAsync((e, parentObj, colName)) : Task.CompletedTask"
-                                 @oncontextmenu:preventDefault
-                                 title="Click to copy column name · Right-click for guarded column script">
-                                <span style="opacity:0.6;font-size:10px">●</span> @colName
-                            </div>
-                        }
-                    </Virtualize>
+                    var rows = GetExplorerRows();
+                    if (rows.Count == 0)
+                    {
+                        <div class="muted small" style="padding:8px">No objects.</div>
+                    }
+                    else
+                    {
+                        <Virtualize Items="rows" Context="row" ItemSize="26" OverscanCount="10">
+                            @if (row.Kind == ExplorerRowKind.SchemaHeader)
+                            {
+                                var schemaKey = row.Key;
+                                <div @key="schemaKey" class="tree-item" style="font-weight:700;background:var(--bg-sunken)" @onclick="() => OnToggleExpand.InvokeAsync(schemaKey)">
+                                    <button class="tree-chevron-btn" @onclick:stopPropagation @onclick="() => OnToggleExpand.InvokeAsync(schemaKey)" title="Toggle schema">
+                                        <Icon Name="@(row.IsExpanded ? "chevron-down" : "chevron-right")" />
+                                    </button>
+                                    <Icon Name="folder" />
+                                    <span>@row.Label</span>
+                                    <span class="faint small" style="margin-left:auto;font-size:10px">@row.ChildCount</span>
+                                </div>
+                            }
+                            else if (row.Kind == ExplorerRowKind.ObjectItem && row.Object is not null)
+                            {
+                                var o = row.Object;
+                                var key = row.Key;
+                                <div @key="key"
+                                     class="tree-item"
+                                     style="@(row.Indented ? "padding-left:20px" : "")"
+                                     @onclick="() => OnInsertSelect.InvokeAsync(o)"
+                                     @ondblclick="() => OnToggleExpand.InvokeAsync(key)"
+                                     @ondblclick:stopPropagation
+                                     @oncontextmenu="e => OnOpenObjectContextMenu.InvokeAsync((e, o))"
+                                     @oncontextmenu:preventDefault
+                                     title="Click: SELECT TOP 100 · Right-click: Menu · Double-click: Columns">
+                                    <button class="tree-chevron-btn" @onclick:stopPropagation @onclick="() => OnToggleExpand.InvokeAsync(key)" title="Toggle columns">
+                                        <Icon Name="@(row.IsExpanded ? "chevron-down" : "chevron-right")" />
+                                    </button>
+                                    <Icon Name="@GetObjectIcon(o.Type)" />
+                                    <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="@key">@row.Label</span>
+                                    <button type="button" class="icon-btn sm tree-touch-menu-btn" title="Object actions" aria-label="Object actions for @key" @onclick:stopPropagation @onclick="e => OnOpenObjectContextMenu.InvokeAsync((e, o))"><Icon Name="more-horizontal" /></button>
+                                </div>
+                            }
+                            else
+                            {
+                                var colName = row.Label;
+                                var parentObj = row.Object;
+                                <div @key="row.Key"
+                                     class="tree-col"
+                                     style="@(row.Indented ? "padding-left:34px;cursor:pointer" : "cursor:pointer")"
+                                     @onclick="() => OnCopyColumn.InvokeAsync(colName)"
+                                     @oncontextmenu="e => parentObj is not null ? OnOpenColumnContextMenu.InvokeAsync((e, parentObj, colName)) : Task.CompletedTask"
+                                     @oncontextmenu:preventDefault
+                                     title="Click to copy column name · Right-click for guarded column script">
+                                    <span style="opacity:0.6;font-size:10px">●</span> @colName
+                                </div>
+                            }
+                        </Virtualize>
+                    }
                 }
-            }
+            </div>
         }
         else if (Side == "saved")
         {
             var myItems = FilteredSaved.ToList();
             var teamItems = FilteredTeamSaved.ToList();
-            <div class="row-inline" style="margin-bottom:6px">
-                <input type="search" placeholder="Search saved queries…" @bind="savedSearch" @bind:event="oninput" aria-label="Search saved queries" />
+            <div class="oe-sticky-head">
+                <div class="oe-search-row" style="margin-bottom:6px">
+                    <input type="search" placeholder="Search saved queries…" @bind="savedSearch" @bind:event="oninput" aria-label="Search saved queries" />
+                </div>
+                <div class="row-inline" style="gap:4px">
+                    <button class="btn btn-sm @(savedViewMode == "my" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "my"'>My Queries (@myItems.Count)</button>
+                    <button class="btn btn-sm @(savedViewMode == "team" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "team"'>Team Library (@teamItems.Count)</button>
+                </div>
             </div>
-            <div class="row-inline" style="padding:4px 8px;gap:4px;margin-bottom:8px">
-                <button class="btn btn-sm @(savedViewMode == "my" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "my"'>My Queries (@myItems.Count)</button>
-                <button class="btn btn-sm @(savedViewMode == "team" ? "btn-primary" : "")" style="flex:1" @onclick='() => savedViewMode = "team"'>Team Library (@teamItems.Count)</button>
+            <div class="scroll oe-list-scroll">
+                @if (savedViewMode == "my")
+                {
+                    @foreach (var s in myItems)
+                    {
+                        <div class="tree-item" @onclick="() => OnLoadSql.InvokeAsync((s.SqlText, s.Name))">
+                            <Icon Name="star" />
+                            <div style="min-width:0">
+                                <div>@s.Name</div>
+                                @if (!string.IsNullOrEmpty(s.Tags)) { <div class="faint small">@s.Tags</div> }
+                                @if (s.IsShared) { <span class="badge" style="font-size:9px">Shared</span> }
+                            </div>
+                            <button class="btn-ghost btn btn-sm" style="margin-left:auto" @onclick:stopPropagation @onclick="() => OnPromptDeleteSaved.InvokeAsync(s)" title="Delete saved query"><Icon Name="x" /></button>
+                        </div>
+                    }
+                    @if (myItems.Count == 0)
+                    {
+                        <div class="muted small" style="padding:8px">
+                            @(string.IsNullOrWhiteSpace(savedSearch) ? "Nothing saved for this database. Use Save (Ctrl+S)." : $"No saved queries match \"{savedSearch}\".")
+                        </div>
+                    }
+                }
+                else
+                {
+                    @foreach (var s in teamItems)
+                    {
+                        <div class="tree-item" @onclick="() => OnLoadSql.InvokeAsync((s.SqlText, s.Name))">
+                            <Icon Name="users" />
+                            <div style="min-width:0">
+                                <div><b>@s.Name</b></div>
+                                <div class="faint small">@(s.CreatedByUserName ?? "Team member") @(string.IsNullOrEmpty(s.Category) ? "" : $"· {s.Category}")</div>
+                            </div>
+                            @if (IsAdmin || s.UserId == UserId)
+                            {
+                                <button class="btn-ghost btn btn-sm" style="margin-left:auto" @onclick:stopPropagation @onclick="() => OnPromptDeleteSaved.InvokeAsync(s)" title="Delete team query"><Icon Name="x" /></button>
+                            }
+                        </div>
+                    }
+                    @if (teamItems.Count == 0)
+                    {
+                        <div class="muted small" style="padding:8px">
+                            @(string.IsNullOrWhiteSpace(savedSearch) ? "No shared queries yet. Check \"Share with Team\" when saving." : $"No team queries match \"{savedSearch}\".")
+                        </div>
+                    }
+                }
             </div>
-            @if (savedViewMode == "my")
-            {
-                @foreach (var s in myItems)
-                {
-                    <div class="tree-item" @onclick="() => OnLoadSql.InvokeAsync((s.SqlText, s.Name))">
-                        <Icon Name="star" />
-                        <div style="min-width:0">
-                            <div>@s.Name</div>
-                            @if (!string.IsNullOrEmpty(s.Tags)) { <div class="faint small">@s.Tags</div> }
-                            @if (s.IsShared) { <span class="badge" style="font-size:9px">Shared</span> }
-                        </div>
-                        <button class="btn-ghost btn btn-sm" style="margin-left:auto" @onclick:stopPropagation @onclick="() => OnPromptDeleteSaved.InvokeAsync(s)" title="Delete saved query"><Icon Name="x" /></button>
-                    </div>
-                }
-                @if (myItems.Count == 0)
-                {
-                    <div class="muted small" style="padding:8px">
-                        @(string.IsNullOrWhiteSpace(savedSearch) ? "Nothing saved for this database. Use Save (Ctrl+S)." : $"No saved queries match \"{savedSearch}\".")
-                    </div>
-                }
-            }
-            else
-            {
-                @foreach (var s in teamItems)
-                {
-                    <div class="tree-item" @onclick="() => OnLoadSql.InvokeAsync((s.SqlText, s.Name))">
-                        <Icon Name="users" />
-                        <div style="min-width:0">
-                            <div><b>@s.Name</b></div>
-                            <div class="faint small">@(s.CreatedByUserName ?? "Team member") @(string.IsNullOrEmpty(s.Category) ? "" : $"· {s.Category}")</div>
-                        </div>
-                        @if (IsAdmin || s.UserId == UserId)
-                        {
-                            <button class="btn-ghost btn btn-sm" style="margin-left:auto" @onclick:stopPropagation @onclick="() => OnPromptDeleteSaved.InvokeAsync(s)" title="Delete team query"><Icon Name="x" /></button>
-                        }
-                    </div>
-                }
-                @if (teamItems.Count == 0)
-                {
-                    <div class="muted small" style="padding:8px">
-                        @(string.IsNullOrWhiteSpace(savedSearch) ? "No shared queries yet. Check \"Share with Team\" when saving." : $"No team queries match \"{savedSearch}\".")
-                    </div>
-                }
-            }
         }
         else
         {
             var historyItems = FilteredHistory.ToList();
-            <div class="row-inline" style="margin-bottom:6px">
-                <input type="search" placeholder="Search history…" @bind="historySearch" @bind:event="oninput" aria-label="Search query history" />
+            <div class="oe-sticky-head">
+                <div class="oe-search-row">
+                    <input type="search" placeholder="Search history…" @bind="historySearch" @bind:event="oninput" aria-label="Search query history" />
+                </div>
             </div>
-            @foreach (var h in historyItems)
-            {
-                <div class="tree-item" style="flex-direction:column;align-items:stretch" @onclick="() => OnLoadSql.InvokeAsync((h.SqlText, null))">
-                    <div class="row-inline"><span class="badge @OutcomeClass(h.Outcome)">@h.Outcome</span><span class="faint small">@Ago(h.ExecutedAt) · @h.DurationMs ms</span></div>
-                    <div class="cell-sql" style="max-width:100%">@h.SqlText</div>
-                </div>
-            }
-            @if (historyItems.Count == 0)
-            {
-                <div class="muted small" style="padding:8px">
-                    @(string.IsNullOrWhiteSpace(historySearch) ? "No history yet." : $"No history entries match \"{historySearch}\".")
-                </div>
-            }
+            <div class="scroll oe-list-scroll">
+                @foreach (var h in historyItems)
+                {
+                    <div class="tree-item" style="flex-direction:column;align-items:stretch" @onclick="() => OnLoadSql.InvokeAsync((h.SqlText, null))">
+                        <div class="row-inline"><span class="badge @OutcomeClass(h.Outcome)">@h.Outcome</span><span class="faint small">@Ago(h.ExecutedAt) · @h.DurationMs ms</span></div>
+                        <div class="cell-sql" style="max-width:100%">@h.SqlText</div>
+                    </div>
+                }
+                @if (historyItems.Count == 0)
+                {
+                    <div class="muted small" style="padding:8px">
+                        @(string.IsNullOrWhiteSpace(historySearch) ? "No history yet." : $"No history entries match \"{historySearch}\".")
+                    </div>
+                }
+            </div>
         }
     </div>
 </aside>
@@ -222,6 +248,7 @@
     private bool fuzzySearch = true;
     private bool searchColumns;
     private bool groupBySchema;
+    private bool oeMoreOpen;
     private string savedViewMode = "my";
     private string savedSearch = "";
     private string historySearch = "";

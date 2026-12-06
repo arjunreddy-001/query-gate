@@ -10,28 +10,86 @@
     }
     else
     {
+        @RenderChartSvg(ViewBoxWidth, Height, IsDialogView)
+
+        <div class="chart-legend">
+            <span><i class="legend-dot ok"></i>Success (@Data.Sum(d => d.SuccessCount))</span>
+            <span><i class="legend-dot warn"></i>Denied (@Data.Sum(d => d.DeniedCount))</span>
+            <span><i class="legend-dot bad"></i>Failed (@Data.Sum(d => d.ErrorCount))</span>
+            @if (AllowMaximize && !IsDialogView)
+            {
+                <button type="button"
+                        class="btn btn-sm chart-expand-btn"
+                        title="Maximize chart in dialog"
+                        aria-label="Maximize @AriaLabel in dialog"
+                        @onclick="() => dialogOpen = true">
+                    <Icon Name="maximize" /><span>Expand</span>
+                </button>
+            }
+        </div>
+    }
+</div>
+
+@if (AllowMaximize && !IsDialogView)
+{
+    <ChartDialogModal IsOpen="dialogOpen"
+                      Title="@(string.IsNullOrWhiteSpace(DialogTitle) ? AriaLabel : DialogTitle)"
+                      Subtitle="@($"{Data.Sum(d => d.Total):N0} total runs")"
+                      OnClose="() => { dialogOpen = false; dialogFullScreen = false; }"
+                      OnFullScreenChanged="fs => dialogFullScreen = fs">
+        <div class="chart-dialog-inner">
+            <BarTrendChart Data="Data"
+                           EmptyText="@EmptyText"
+                           AriaLabel="@AriaLabel"
+                           Height="@(dialogFullScreen ? 460 : 320)"
+                           ViewBoxWidth="@(dialogFullScreen ? 1200 : 900)"
+                           AllowMaximize="false"
+                           IsDialogView="true" />
+        </div>
+    </ChartDialogModal>
+}
+
+@code {
+    [Parameter] public IReadOnlyList<DailyTrendPoint> Data { get; set; } = [];
+    [Parameter] public string EmptyText { get; set; } = "No execution activity in this window.";
+    [Parameter] public string AriaLabel { get; set; } = "Daily execution trend";
+    [Parameter] public string? DialogTitle { get; set; }
+    [Parameter] public int Height { get; set; } = 136;
+    [Parameter] public int ViewBoxWidth { get; set; } = 560;
+    [Parameter] public bool AllowMaximize { get; set; } = true;
+    [Parameter] public bool IsDialogView { get; set; }
+
+    private bool dialogOpen;
+    private bool dialogFullScreen;
+
+    private RenderFragment RenderChartSvg(double vbWidth, double vbHeight, bool isExpanded) => __builder =>
+    {
         var maxVal = Math.Max(1, Data.Max(d => d.Total));
-        var vbWidth = 560.0;
-        var vbHeight = (double)Height;
-        var padTop = 10.0;
-        var padBottom = 22.0;
-        var padLeft = 28.0;
-        var padRight = 8.0;
+        var padTop = isExpanded ? 16.0 : 10.0;
+        var padBottom = isExpanded ? 28.0 : 22.0;
+        var padLeft = isExpanded ? 38.0 : 28.0;
+        var padRight = isExpanded ? 14.0 : 8.0;
         var plotW = vbWidth - padLeft - padRight;
         var plotH = vbHeight - padTop - padBottom;
         var count = Data.Count;
         var slotW = plotW / count;
-        var barW = Math.Clamp(slotW * 0.62, 6.0, 28.0);
-        var labelEvery = count <= 10 ? 1 : count <= 16 ? 2 : 5;
+        var maxBarW = isExpanded ? 44.0 : 28.0;
+        var barW = Math.Clamp(slotW * 0.62, 6.0, maxBarW);
+        var labelEvery = isExpanded ? (count <= 16 ? 1 : 2) : (count <= 10 ? 1 : count <= 16 ? 2 : 5);
+        var gridSteps = isExpanded ? 4 : 2;
 
-        <svg class="chart-svg" viewBox="0 0 @Fmt(vbWidth) @Fmt(vbHeight)" role="img" aria-label="@AriaLabel" preserveAspectRatio="none">
-            @for (var step = 0; step <= 2; step++)
+        <svg class="chart-svg @(isExpanded ? "chart-svg-expanded" : "")"
+             viewBox="0 0 @Fmt(vbWidth) @Fmt(vbHeight)"
+             role="img"
+             aria-label="@AriaLabel"
+             preserveAspectRatio="xMidYMid meet">
+            @for (var step = 0; step <= gridSteps; step++)
             {
-                var ratio = step / 2.0;
+                var ratio = step / (double)gridSteps;
                 var y = padTop + plotH * (1.0 - ratio);
                 var tickVal = (int)Math.Round(maxVal * ratio);
                 <line x1="@Fmt(padLeft)" y1="@Fmt(y)" x2="@Fmt(vbWidth - padRight)" y2="@Fmt(y)" class="chart-grid" />
-                @SvgText(padLeft - 4, y + 3, "end", tickVal.ToString(CultureInfo.InvariantCulture))
+                @SvgText(padLeft - 6, y + 3, "end", tickVal.ToString(CultureInfo.InvariantCulture))
             }
 
             @for (var i = 0; i < count; i++)
@@ -77,24 +135,11 @@
                 @if (i % labelEvery == 0 || i == count - 1)
                 {
                     var lx = x + barW / 2.0;
-                    @SvgText(lx, vbHeight - 5, "middle", p.Date.ToString("MM/dd", CultureInfo.InvariantCulture))
+                    @SvgText(lx, vbHeight - (isExpanded ? 7 : 5), "middle", p.Date.ToString("MM/dd", CultureInfo.InvariantCulture))
                 }
             }
         </svg>
-
-        <div class="chart-legend">
-            <span><i class="legend-dot ok"></i>Success (@Data.Sum(d => d.SuccessCount))</span>
-            <span><i class="legend-dot warn"></i>Denied (@Data.Sum(d => d.DeniedCount))</span>
-            <span><i class="legend-dot bad"></i>Failed (@Data.Sum(d => d.ErrorCount))</span>
-        </div>
-    }
-</div>
-
-@code {
-    [Parameter] public IReadOnlyList<DailyTrendPoint> Data { get; set; } = [];
-    [Parameter] public string EmptyText { get; set; } = "No execution activity in this window.";
-    [Parameter] public string AriaLabel { get; set; } = "Daily execution trend";
-    [Parameter] public int Height { get; set; } = 136;
+    };
 
     private static string Fmt(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
 

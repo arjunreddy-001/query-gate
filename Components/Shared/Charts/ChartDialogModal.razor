@@ -1,0 +1,96 @@
+@if (IsOpen)
+{
+    <div class="modal-back @(isFullScreen ? "chart-dialog-back-fs" : "")"
+         style="z-index:1150"
+         @onclick="CloseAsync"
+         @onkeydown="HandleKeyDown"
+         tabindex="-1">
+        <div class="modal card chart-dialog-modal @(isFullScreen ? "chart-dialog-fullscreen" : "")"
+             role="dialog"
+             aria-modal="true"
+             aria-label="@Title"
+             @onclick:stopPropagation>
+            <div class="chart-dialog-head">
+                <div class="chart-dialog-title">
+                    <Icon Name="bar-chart" />
+                    <h3>@Title</h3>
+                    @if (!string.IsNullOrWhiteSpace(Subtitle))
+                    {
+                        <span class="badge">@Subtitle</span>
+                    }
+                </div>
+                <div class="chart-dialog-actions">
+                    @if (HeaderActions is not null)
+                    {
+                        @HeaderActions
+                    }
+                    <button type="button"
+                            class="btn btn-sm icon-btn"
+                            title="@(isFullScreen ? "Restore dialog size" : "Maximize to full screen")"
+                            aria-label="@(isFullScreen ? "Restore dialog size" : "Maximize to full screen")"
+                            @onclick="ToggleFullScreenAsync">
+                        <Icon Name="@(isFullScreen ? "minimize" : "maximize")" />
+                    </button>
+                    <button type="button"
+                            class="btn btn-sm icon-btn"
+                            title="Close"
+                            aria-label="Close chart dialog"
+                            @onclick="CloseAsync">
+                        <Icon Name="x" />
+                    </button>
+                </div>
+            </div>
+            <div class="chart-dialog-body">
+                @ChildContent
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public string Title { get; set; } = "Chart";
+    [Parameter] public string? Subtitle { get; set; }
+    [Parameter] public RenderFragment? HeaderActions { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    [Parameter] public EventCallback<bool> OnFullScreenChanged { get; set; }
+
+    private bool isFullScreen;
+
+    protected override void OnParametersSet()
+    {
+        if (!IsOpen && isFullScreen)
+        {
+            isFullScreen = false;
+        }
+    }
+
+    private async Task ToggleFullScreenAsync()
+    {
+        isFullScreen = !isFullScreen;
+        await OnFullScreenChanged.InvokeAsync(isFullScreen);
+    }
+
+    private async Task CloseAsync()
+    {
+        isFullScreen = false;
+        await OnClose.InvokeAsync();
+    }
+
+    private async Task HandleKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            if (isFullScreen)
+            {
+                isFullScreen = false;
+                await OnFullScreenChanged.InvokeAsync(false);
+            }
+            else
+            {
+                await CloseAsync();
+            }
+        }
+    }
+}

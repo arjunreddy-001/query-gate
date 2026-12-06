@@ -72,6 +72,7 @@ else
             <div class="card-pad">
                 <BarTrendChart Data="@data.DailyTrend"
                                Height="150"
+                               DialogTitle="@($"Global Execution Trend ({windowDays}d)")"
                                EmptyText="No cross-tenant executions recorded in this window."
                                AriaLabel="Global platform daily execution trend" />
             </div>

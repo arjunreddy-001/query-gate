@@ -72,7 +72,7 @@ else
         }
         else if (IsCurrentSystemDb)
         {
-            <div class="alert info small" style="margin:8px 12px 0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div class="alert info small" style="margin:0;padding:5px 10px;border-radius:4px;display:flex;align-items:center;justify-content:space-between;gap:8px">
                 <div class="row-inline" style="gap:8px">
                     <Icon Name="lock" />
                     <span><b>READ-ONLY SYSTEM DATABASE:</b> Viewing Query Gate's internal database. Write, DDL, and execution operations are disabled.</span>
@@ -147,99 +147,116 @@ else
                     }
                 </div>
             }
-            @if (running) { <button class="btn btn-danger" @onclick="CancelRun"><Icon Name="stop" />Cancel</button> }
-            else
-            {
-                <button class="btn btn-primary" title="Run (F5 or Ctrl+Enter). Runs the selection if any." @onclick="Run"><Icon Name="play" />Run</button>
-                <button class="btn btn-hover-expand" title="Explain query plan" @onclick="ExplainPlan" disabled="@(Current is null)"><Icon Name="activity" /><span class="btn-lbl">Explain</span></button>
-            }
-            <div class="ws-bar-group collapsible">
-                <button class="btn btn-hover-expand" title="Format (Shift+Alt+F)" @onclick="FormatSql"><Icon Name="format" /><span class="btn-lbl">Format</span></button>
-                <button class="btn btn-hover-expand" title="Save to query library" @onclick="OpenSave"><Icon Name="save" /><span class="btn-lbl">Save</span></button>
+            <div class="ws-bar-group">
+                @if (running)
+                {
+                    <button class="btn btn-sm btn-danger" @onclick="CancelRun"><Icon Name="stop" />Cancel</button>
+                }
+                else
+                {
+                    <button class="btn btn-sm btn-primary" title="Run (F5 or Ctrl+Enter). Runs the selection if any." @onclick="Run"><Icon Name="play" />Run</button>
+                    <button class="btn btn-sm" title="Explain query plan" @onclick="ExplainPlan" disabled="@(Current is null)"><Icon Name="activity" />Explain</button>
+                }
+            </div>
+            <span class="ws-bar-sep" aria-hidden="true"></span>
+            <div class="ws-bar-group">
+                <button type="button" class="icon-btn sm" title="Format SQL (Shift+Alt+F)" aria-label="Format SQL" @onclick="FormatSql"><Icon Name="format" /></button>
                 @if (Current?.HasFileHandle == true)
                 {
-                    <button class="btn btn-sm @(Current.IsDirty ? "btn-primary" : "")" title="Save changes to @Current.LinkedFileName (Ctrl+S)" @onclick="SaveSqlFile">
-                        <Icon Name="save" />Save file
-                    </button>
+                    <button type="button" class="icon-btn sm @(Current.IsDirty ? "active" : "")" title="Save changes to @Current.LinkedFileName (Ctrl+S)" aria-label="Save changes to @Current.LinkedFileName" @onclick="SaveSqlFile"><Icon Name="save" /></button>
                 }
-                <button class="btn btn-hover-expand" title="Save query to local .sql file" @onclick="DownloadSqlFile"><Icon Name="download" /><span class="btn-lbl">Save as .sql</span></button>
-                <button class="btn btn-hover-expand" title="Open .sql script file" @onclick="TriggerOpenFile"><Icon Name="file" /><span class="btn-lbl">Open .sql</span></button>
-                <button class="btn btn-hover-expand" title="Editor preferences" @onclick="() => editingPreferences = true"><Icon Name="cog" /><span class="btn-lbl">Editor settings</span></button>
-                <button class="btn btn-hover-expand @(showAiPrompt ? "btn-primary" : "")" title="AI Assistant (Ctrl+I)" @onclick="ToggleAiPrompt"><Icon Name="sparkles" /><span class="btn-lbl">AI Assistant</span></button>
-                <button class="btn btn-hover-expand" title="Indexes &amp; Missing Index Advisor" @onclick="() => OpenIndexAdvisor(null, null)" disabled="@(Current is null)"><Icon Name="layers" /><span class="btn-lbl">Indexes</span></button>
-                <button class="btn btn-hover-expand" title="Entity-Relationship (ER) Diagram" @onclick="() => OpenErDiagram(null)" disabled="@(Current is null)"><Icon Name="grid" /><span class="btn-lbl">ER Diagram</span></button>
-                <button class="btn btn-hover-expand @(formMode ? "btn-primary" : "")" title="Form Mode: auto-generate form for parameterized queries" @onclick="ToggleFormMode"><Icon Name="edit" /><span class="btn-lbl">Form Mode@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</span></button>
-            </div>
-            <button class="icon-btn sm ws-split-toggle" title="@(layoutSplitHorizontal ? "Switch to stacked vertical layout" : "Switch to side-by-side horizontal layout")" @onclick="ToggleLayoutSplit"><Icon Name="@(layoutSplitHorizontal ? "rows" : "columns")" /></button>
-            <button class="icon-btn sm ws-results-toggle @(resultsVisible ? "active" : "")"
-                    type="button"
-                    title="@(resultsVisible ? "Hide result viewer (Ctrl+`)" : "Show result viewer (Ctrl+`)")"
-                    aria-label="@(resultsVisible ? "Hide result viewer" : "Show result viewer")"
-                    aria-pressed="@(resultsVisible ? "true" : "false")"
-                    @onclick="ToggleResults">
-                <Icon Name="@(layoutSplitHorizontal ? "panel-right" : "panel-bottom")" />
-            </button>
-            <button class="icon-btn sm ws-focus-toggle @(IsFocusMode ? "active" : "")"
-                    type="button"
-                    title="@(IsFocusMode ? "Exit editor focus mode (Ctrl+Shift+E)" : "Editor focus mode: hide side panel and results (Ctrl+Shift+E)")"
-                    aria-label="@(IsFocusMode ? "Exit editor focus mode" : "Enter editor focus mode")"
-                    aria-pressed="@(IsFocusMode ? "true" : "false")"
-                    @onclick="ToggleFocusMode">
-                <Icon Name="@(IsFocusMode ? "minimize" : "maximize")" />
-            </button>
-            <button class="icon-btn sm ws-bar-desktop-only" title="Keyboard Shortcuts (?)" @onclick="() => showShortcutsModal = true"><Icon Name="key" /></button>
-            <div class="ws-bar-overflow">
-                <button class="icon-btn sm @(toolbarOverflow ? "active" : "")" type="button" title="More actions" aria-label="More actions" aria-expanded="@(toolbarOverflow ? "true" : "false")" @onclick="() => toolbarOverflow = !toolbarOverflow">
-                    <Icon Name="more-horizontal" />
-                </button>
-                @if (toolbarOverflow)
+                else
                 {
-                    <div class="ws-bar-overflow-backdrop" @onclick="() => toolbarOverflow = false"></div>
-                    <div class="ws-bar-overflow-menu">
-                        <button type="button" class="ws-overflow-item" @onclick="async () => { toolbarOverflow = false; await FormatSql(); }"><Icon Name="format" /><span>Format SQL</span></button>
-                        <button type="button" class="ws-overflow-item" @onclick="() => { toolbarOverflow = false; OpenSave(); }"><Icon Name="save" /><span>Save Query</span></button>
-                        @if (Current?.HasFileHandle == true)
-                        {
-                            <button type="button" class="ws-overflow-item" @onclick="async () => { toolbarOverflow = false; await SaveSqlFile(); }"><Icon Name="save" /><span>Save file (@Current.LinkedFileName)</span></button>
-                        }
-                        <button type="button" class="ws-overflow-item" @onclick="async () => { toolbarOverflow = false; await DownloadSqlFile(); }"><Icon Name="download" /><span>Save as .sql</span></button>
-                        <button type="button" class="ws-overflow-item" @onclick="async () => { toolbarOverflow = false; await TriggerOpenFile(); }"><Icon Name="file" /><span>Open .sql</span></button>
-                        <div class="ws-overflow-divider"></div>
-                        <button type="button" class="ws-overflow-item @(showAiPrompt ? "active" : "")" @onclick="() => { toolbarOverflow = false; ToggleAiPrompt(); }"><Icon Name="sparkles" /><span>AI Assistant</span></button>
-                        <button type="button" class="ws-overflow-item" disabled="@(Current is null)" @onclick="() => { toolbarOverflow = false; OpenIndexAdvisor(null, null); }"><Icon Name="layers" /><span>Indexes &amp; Advisor</span></button>
-                        <button type="button" class="ws-overflow-item" disabled="@(Current is null)" @onclick="() => { toolbarOverflow = false; OpenErDiagram(null); }"><Icon Name="grid" /><span>ER Diagram</span></button>
-                        <button type="button" class="ws-overflow-item @(formMode ? "active" : "")" @onclick="async () => { toolbarOverflow = false; await ToggleFormMode(); }"><Icon Name="edit" /><span>Form Mode@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</span></button>
-                        <div class="ws-overflow-divider"></div>
-                        <button type="button" class="ws-overflow-item" @onclick="() => { toolbarOverflow = false; editingPreferences = true; }"><Icon Name="cog" /><span>Editor settings</span></button>
-                        <button type="button" class="ws-overflow-item" @onclick="() => { toolbarOverflow = false; showShortcutsModal = true; }"><Icon Name="key" /><span>Keyboard Shortcuts</span></button>
-                    </div>
+                    <button type="button" class="icon-btn sm" title="Save to query library (Ctrl+S)" aria-label="Save to query library" @onclick="OpenSave"><Icon Name="save" /></button>
                 }
+                <div class="ws-dropdown-wrap">
+                    <button type="button" class="btn btn-sm @(fileMenuOpen ? "active" : "")" title="Open or export SQL files" aria-expanded="@(fileMenuOpen ? "true" : "false")" @onclick="ToggleFileMenu">
+                        <Icon Name="file" /><span>File</span><span class="ws-caret">▾</span>
+                    </button>
+                    @if (fileMenuOpen)
+                    {
+                        <div class="ws-bar-overflow-backdrop" @onclick="() => fileMenuOpen = false"></div>
+                        <div class="ws-bar-overflow-menu ws-dropdown-left">
+                            <button type="button" class="ws-overflow-item" @onclick="async () => { fileMenuOpen = false; await TriggerOpenFile(); }"><Icon Name="file" /><span>Open .sql file</span></button>
+                            <button type="button" class="ws-overflow-item" @onclick="async () => { fileMenuOpen = false; await DownloadSqlFile(); }"><Icon Name="download" /><span>Save as .sql</span></button>
+                            <div class="ws-overflow-divider"></div>
+                            <button type="button" class="ws-overflow-item" @onclick="() => { fileMenuOpen = false; OpenSave(); }"><Icon Name="save" /><span>Save to query library</span></button>
+                            @if (Current?.HasFileHandle == true)
+                            {
+                                <button type="button" class="ws-overflow-item" @onclick="async () => { fileMenuOpen = false; await SaveSqlFile(); }"><Icon Name="save" /><span>Save linked file (@Current.LinkedFileName)</span></button>
+                            }
+                        </div>
+                    }
+                </div>
             </div>
-            <button type="button"
-                    class="icon-btn sm ws-impact-toggle @(impactCheck ? "active" : "")"
-                    title="@(impactCheck ? "Impact check enabled: analyze affected records and confirm before executing INSERT, UPDATE, DELETE, or DROP commands (click to disable)" : "Impact check disabled: click to enable pre-execution impact analysis")"
-                    aria-label="@(impactCheck ? "Disable impact check" : "Enable impact check")"
-                    aria-pressed="@(impactCheck ? "true" : "false")"
-                    @onclick="() => impactCheck = !impactCheck">
-                <Icon Name="shield" />
-            </button>
-            <label class="chip-toggle chip-warn @(dryRun ? "active" : "")" title="Dry run: execute in transaction and roll back">
-                <input type="checkbox" class="visually-hidden" @bind="dryRun" />
-                <span>Dry run</span>
-            </label>
-            <div class="chip-input" title="@TimeoutTooltip">
-                <Icon Name="clock" />
-                <input type="number" min="1" max="@maxTimeout" @bind="timeout" @bind:after="ValidateTimeout" placeholder="@defaultTimeout" />
-                <span class="unit">s</span>
+            <span class="ws-bar-sep ws-hide-md" aria-hidden="true"></span>
+            <div class="ws-bar-group ws-hide-md">
+                <button class="btn btn-sm @(showAiPrompt ? "btn-primary" : "")" title="AI Assistant (Ctrl+I)" @onclick="ToggleAiPrompt"><Icon Name="sparkles" />AI</button>
+                <button class="btn btn-sm @(formMode ? "btn-primary" : "")" title="Form Mode: auto-generate form for parameterized queries" @onclick="ToggleFormMode"><Icon Name="edit" />Form@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</button>
+            </div>
+            <div class="ws-bar-right">
+                <button type="button"
+                        class="chip-toggle @(impactCheck ? "active" : "")"
+                        title="@(impactCheck ? "Impact check enabled: analyze affected records and confirm before executing INSERT, UPDATE, DELETE, or DROP commands (click to disable)" : "Impact check disabled: click to enable pre-execution impact analysis")"
+                        aria-label="@(impactCheck ? "Disable impact check" : "Enable impact check")"
+                        aria-pressed="@(impactCheck ? "true" : "false")"
+                        @onclick="() => impactCheck = !impactCheck">
+                    <Icon Name="shield" /><span>Impact</span>
+                </button>
+                <label class="chip-toggle chip-warn @(dryRun ? "active" : "")" title="Dry run: execute in transaction and roll back">
+                    <input type="checkbox" class="visually-hidden" @bind="dryRun" />
+                    <span>Dry run</span>
+                </label>
+                <div class="chip-input" title="@TimeoutTooltip">
+                    <Icon Name="clock" />
+                    <input type="number" min="1" max="@maxTimeout" @bind="timeout" @bind:after="ValidateTimeout" placeholder="@defaultTimeout" />
+                    <span class="unit">s</span>
+                </div>
+                <div class="ws-bar-seg" role="group" aria-label="Workspace layout">
+                    <button class="icon-btn sm ws-split-toggle" type="button" title="@(layoutSplitHorizontal ? "Switch to stacked vertical layout" : "Switch to side-by-side horizontal layout")" @onclick="ToggleLayoutSplit"><Icon Name="@(layoutSplitHorizontal ? "rows" : "columns")" /></button>
+                    <button class="icon-btn sm ws-results-toggle @(resultsVisible ? "active" : "")"
+                            type="button"
+                            title="@(resultsVisible ? "Hide result viewer (Ctrl+`)" : "Show result viewer (Ctrl+`)")"
+                            aria-label="@(resultsVisible ? "Hide result viewer" : "Show result viewer")"
+                            aria-pressed="@(resultsVisible ? "true" : "false")"
+                            @onclick="ToggleResults">
+                        <Icon Name="@(layoutSplitHorizontal ? "panel-right" : "panel-bottom")" />
+                    </button>
+                    <button class="icon-btn sm ws-focus-toggle @(IsFocusMode ? "active" : "")"
+                            type="button"
+                            title="@(IsFocusMode ? "Exit editor focus mode (Ctrl+Shift+E)" : "Editor focus mode: hide side panel and results (Ctrl+Shift+E)")"
+                            aria-label="@(IsFocusMode ? "Exit editor focus mode" : "Enter editor focus mode")"
+                            aria-pressed="@(IsFocusMode ? "true" : "false")"
+                            @onclick="ToggleFocusMode">
+                        <Icon Name="@(IsFocusMode ? "minimize" : "maximize")" />
+                    </button>
+                </div>
+                <div class="ws-dropdown-wrap">
+                    <button class="icon-btn sm @(toolbarOverflow ? "active" : "")" type="button" title="More tools &amp; settings" aria-label="More tools and settings" aria-expanded="@(toolbarOverflow ? "true" : "false")" @onclick="ToggleToolbarOverflow">
+                        <Icon Name="more-horizontal" />
+                    </button>
+                    @if (toolbarOverflow)
+                    {
+                        <div class="ws-bar-overflow-backdrop" @onclick="() => toolbarOverflow = false"></div>
+                        <div class="ws-bar-overflow-menu">
+                            <button type="button" class="ws-overflow-item ws-show-md @(showAiPrompt ? "active" : "")" @onclick="() => { toolbarOverflow = false; ToggleAiPrompt(); }"><Icon Name="sparkles" /><span>AI Assistant</span></button>
+                            <button type="button" class="ws-overflow-item ws-show-md @(formMode ? "active" : "")" @onclick="async () => { toolbarOverflow = false; await ToggleFormMode(); }"><Icon Name="edit" /><span>Form Mode@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</span></button>
+                            <div class="ws-overflow-divider ws-show-md"></div>
+                            <button type="button" class="ws-overflow-item" @onclick="() => { toolbarOverflow = false; editingPreferences = true; }"><Icon Name="cog" /><span>Editor settings</span></button>
+                            <button type="button" class="ws-overflow-item" @onclick="() => { toolbarOverflow = false; showShortcutsModal = true; }"><Icon Name="key" /><span>Keyboard Shortcuts</span></button>
+                        </div>
+                    }
+                </div>
             </div>
         </div>
 
+        <div class="ws-surface">
         <div class="ws-tabs">
             @foreach (var t in tabs)
             {
                 var isEditing = editingTabId == t.Id;
-                <div class="ws-tab @(t.Id == activeId ? "active" : "") @(dragTabId == t.Id ? "dragging" : "") @(dragOverTabId == t.Id ? "drop-target" : "")"
-                     draggable="true"
+                <div class="ws-tab @(t.Id == activeId ? "active" : "") @(isEditing ? "editing" : "") @(dragTabId == t.Id ? "dragging" : "") @(dragOverTabId == t.Id ? "drop-target" : "")"
+                     draggable="@(isEditing ? "false" : "true")"
                      @onclick="() => Activate(t.Id)"
                      @ondblclick="() => StartRenameTab(t)"
                      @ondragstart="e => OnTabDragStart(e, t.Id)"
@@ -251,14 +268,15 @@ else
                      title="@(t.LinkedFileName is not null ? $"{t.Name} ({t.LinkedFileName}) · Click to switch · Double-click to rename · Drag to reorder" : $"{t.Name} · Click to switch · Double-click to rename · Drag to reorder")">
                     @if (isEditing)
                     {
-                        <input class="tab-rename-input"
+                        <input type="text"
+                               class="tab-rename-input"
+                               @ref="tabRenameInput"
                                @bind="editingTabName"
                                @bind:event="oninput"
                                @onclick:stopPropagation
                                @ondblclick:stopPropagation
                                @onkeydown="HandleTabRenameKey"
-                               @onblur="CommitTabRename"
-                               autofocus />
+                               @onblur="CommitTabRename" />
                     }
                     else
                     {
@@ -482,6 +500,8 @@ else
                               OnCopyCell="CopyCell"
                               OnOpenCellInspector="OpenCellInspector"
                               OnRefreshChart="RenderChartAsync"
+                              ChartDialogOpen="chartDialogOpen"
+                              OnSetChartDialogOpen="SetChartDialogOpen"
                               OutcomeClass="OutcomeClass" />
     </div>
     @{
@@ -529,6 +549,7 @@ else
         }
         <span id="ws-status-cursor" class="ws-status-item ws-status-cursor">Ln @cursorLine, Col @cursorCol</span>
     </div>
+    </div>
     </section>
 </div>
 }
@@ -566,8 +587,12 @@ else
 
 @if (inspectingCellValue != null)
 {
-    <div class="cell-inspector-backdrop" @onclick="() => inspectingCellValue = null">
-        <div class="cell-inspector-drawer" @onclick:stopPropagation>
+    <div class="cell-inspector-backdrop" @onclick="CloseCellInspector">
+        <div class="cell-inspector-drawer @(cellInspectorMaximized ? "maximized" : "")"
+             role="dialog"
+             aria-modal="true"
+             aria-label="Cell Inspector"
+             @onclick:stopPropagation>
             <div class="cell-inspector-head">
                 <div class="row-inline" style="gap:8px">
                     <Icon Name="code" />
@@ -575,12 +600,27 @@ else
                     <span class="badge @(inspectingCellIsJson ? "brand" : "ok")">@(inspectingCellIsJson ? "JSON" : "Text")</span>
                 </div>
                 <div class="row-inline" style="gap:6px">
-                    <button class="btn btn-sm" @onclick="CopyInspectingCell"><Icon Name="copy" />Copy</button>
-                    <button class="icon-btn sm" @onclick="() => inspectingCellValue = null"><Icon Name="x" /></button>
+                    <button type="button"
+                            class="btn btn-sm @(cellInspectorWrap ? "btn-primary" : "")"
+                            title="Toggle text wrapping"
+                            aria-pressed="@(cellInspectorWrap ? "true" : "false")"
+                            @onclick="() => cellInspectorWrap = !cellInspectorWrap">
+                        <Icon Name="format" />@(cellInspectorWrap ? "Wrap: On" : "Wrap: Off")
+                    </button>
+                    <button type="button" class="btn btn-sm" @onclick="CopyInspectingCell"><Icon Name="copy" />Copy</button>
+                    <button type="button"
+                            class="icon-btn sm"
+                            title="@(cellInspectorMaximized ? "Restore drawer size" : "Maximize cell inspector")"
+                            aria-label="@(cellInspectorMaximized ? "Restore drawer size" : "Maximize cell inspector")"
+                            aria-pressed="@(cellInspectorMaximized ? "true" : "false")"
+                            @onclick="() => cellInspectorMaximized = !cellInspectorMaximized">
+                        <Icon Name="@(cellInspectorMaximized ? "minimize" : "maximize")" />
+                    </button>
+                    <button type="button" class="icon-btn sm" title="Close" aria-label="Close cell inspector" @onclick="CloseCellInspector"><Icon Name="x" /></button>
                 </div>
             </div>
             <div class="cell-inspector-body">
-                <pre style="margin:0;font-family:var(--mono);font-size:12px"><code>@inspectingCellFormatted</code></pre>
+                <pre class="cell-inspector-pre @(cellInspectorWrap ? "wrap" : "nowrap")"><code>@inspectingCellFormatted</code></pre>
             </div>
         </div>
     </div>
@@ -1190,9 +1230,12 @@ else
     private int chartCatCol = 0;
     private int chartValCol = 1;
     private int lastActiveResultIndex = 0;
+    private bool chartDialogOpen;
     private object? inspectingCellValue;
     private string inspectingCellFormatted = "";
     private bool inspectingCellIsJson;
+    private bool cellInspectorMaximized;
+    private bool cellInspectorWrap = true;
     private bool layoutSplitHorizontal;
     private bool resultsVisible = true;
     private bool? preFocusSideOpen;
@@ -1200,6 +1243,7 @@ else
     private bool IsFocusMode => !resultsVisible && sideOpen == false;
     private bool showShortcutsModal;
     private bool toolbarOverflow;
+    private bool fileMenuOpen;
     private int cursorLine = 1;
     private int cursorCol = 1;
     [SupplyParameterFromQuery(Name = "shortcuts")] public bool? ShortcutsParam { get; set; }
@@ -1296,6 +1340,11 @@ else
         {
             sideOpen = !await JS.InvokeAsync<bool>("dbam.isNarrowViewport");
             StateHasChanged();
+        }
+        if (pendingRenameFocus)
+        {
+            pendingRenameFocus = false;
+            try { await JS.InvokeVoidAsync("dbam.focusAndSelect", tabRenameInput); } catch { }
         }
         // Blazor renders (and fires firstRender) before the async load finishes, so initialise once data is available.
         if (initialized || !loaded || databases.Count == 0) return;
@@ -1590,9 +1639,18 @@ else
     public Task OnEscape() => InvokeAsync(() =>
     {
         var changed = false;
-        if (showShortcutsModal) { showShortcutsModal = false; changed = true; }
+        if (inspectingCellValue is not null)
+        {
+            if (cellInspectorMaximized) cellInspectorMaximized = false;
+            else inspectingCellValue = null;
+            changed = true;
+        }
+        else if (showShortcutsModal) { showShortcutsModal = false; changed = true; }
+        else if (chartDialogOpen) { chartDialogOpen = false; changed = true; }
         else if (maximized) { maximized = false; changed = true; }
+        else if (fileMenuOpen) { fileMenuOpen = false; changed = true; }
         else if (toolbarOverflow) { toolbarOverflow = false; changed = true; }
+        else if (dbDropdownOpen) { dbDropdownOpen = false; changed = true; }
         else if (showAiPrompt) { showAiPrompt = false; changed = true; }
         if (changed) StateHasChanged();
     });
@@ -1813,11 +1871,14 @@ else
 
     private string? editingTabId;
     private string editingTabName = "";
+    private ElementReference tabRenameInput;
+    private bool pendingRenameFocus;
 
     private void StartRenameTab(QueryTab t)
     {
         editingTabId = t.Id;
         editingTabName = t.Name;
+        pendingRenameFocus = true;
     }
 
     private async Task CommitTabRename()
@@ -1854,10 +1915,35 @@ else
     private bool dbDropdownOpen;
     private string dbSearchText = "";
 
+    private void ToggleFileMenu()
+    {
+        fileMenuOpen = !fileMenuOpen;
+        if (fileMenuOpen)
+        {
+            toolbarOverflow = false;
+            dbDropdownOpen = false;
+        }
+    }
+
+    private void ToggleToolbarOverflow()
+    {
+        toolbarOverflow = !toolbarOverflow;
+        if (toolbarOverflow)
+        {
+            fileMenuOpen = false;
+            dbDropdownOpen = false;
+        }
+    }
+
     private void ToggleDbDropdown()
     {
         dbDropdownOpen = !dbDropdownOpen;
-        if (dbDropdownOpen) dbSearchText = "";
+        if (dbDropdownOpen)
+        {
+            dbSearchText = "";
+            fileMenuOpen = false;
+            toolbarOverflow = false;
+        }
     }
 
     private void SelectDatabase(Guid id)
@@ -2931,6 +3017,16 @@ else
         await RenderChartAsync();
     }
 
+    private async Task SetChartDialogOpen(bool open)
+    {
+        chartDialogOpen = open;
+        if (open)
+        {
+            await Task.Delay(50);
+            await RenderChartAsync();
+        }
+    }
+
     private async Task RenderChartAsync()
     {
         if (last is null || activeResult != -3 || last.ResultSets.Count == 0) return;
@@ -2942,11 +3038,17 @@ else
             return 0.0;
         }).Take(50).ToArray();
 
-        await JS.InvokeVoidAsync("renderQueryChart", "query-result-chart", new {
+        var payload = new
+        {
             chartType,
             labels,
             values
-        });
+        };
+        await JS.InvokeVoidAsync("renderQueryChart", "query-result-chart", payload);
+        if (chartDialogOpen)
+        {
+            await JS.InvokeVoidAsync("renderQueryChart", "query-result-chart-dialog", payload);
+        }
     }
 
     // Cell Inspector
@@ -2967,6 +3069,12 @@ else
             inspectingCellIsJson = false;
         }
         StateHasChanged();
+    }
+
+    private void CloseCellInspector()
+    {
+        inspectingCellValue = null;
+        cellInspectorMaximized = false;
     }
 
     private async Task CopyInspectingCell()
