@@ -140,4 +140,39 @@ public class MultiDatabaseProviderTests
         Assert.Equal("Error", errOutcome);
         Assert.Equal("Failed table", errMsg);
     }
+
+    [Fact]
+    public void Postgres_translate_exception_computes_sql_line_from_position_and_ignores_server_line()
+    {
+        var provider = new PostgreSqlDatabaseProvider();
+        var pgEx = new Npgsql.PostgresException(
+            messageText: "column \"level\" does not exist",
+            severity: "ERROR",
+            invariantSeverity: "ERROR",
+            sqlState: "42703",
+            detail: null,
+            hint: null,
+            position: 43,
+            internalPosition: 0,
+            internalQuery: null,
+            where: null,
+            schemaName: null,
+            tableName: null,
+            columnName: null,
+            dataTypeName: null,
+            constraintName: null,
+            file: "parse_relation.c",
+            line: "3723",
+            routine: "errorMissingColumn");
+
+        var (_, msgWithoutSql, lineWithoutSql) = provider.TranslateException(pgEx, 30);
+        Assert.Equal("column \"level\" does not exist", msgWithoutSql);
+        Assert.Null(lineWithoutSql);
+
+        var sql = "SELECT *\nFROM \"public\".\"AppLogs\"\nWHERE Level = 'Error'\nLIMIT 100;";
+        var (outcome, msgWithSql, lineWithSql) = provider.TranslateException(pgEx, 30, sql);
+        Assert.Equal("Error", outcome);
+        Assert.Equal("column \"level\" does not exist", msgWithSql);
+        Assert.Equal(3, lineWithSql);
+    }
 }

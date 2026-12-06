@@ -43,7 +43,9 @@ public sealed class AccessConfigurationService(
 
         if (cache != null)
         {
-            cache.Set(cacheKey, allowed, TimeSpan.FromMinutes(5));
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(5) }
+                .RegisterPostEvictionCallback((k, _, _, _) => _auditCacheKeys.TryRemove(k.ToString()!, out _));
+            cache.Set(cacheKey, allowed, opts);
             _auditCacheKeys.TryAdd(cacheKey, 0);
         }
         return allowed;

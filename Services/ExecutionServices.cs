@@ -40,7 +40,9 @@ public sealed class PermissionService(
 
         if (cache != null)
         {
-            cache.Set(cacheKey, new CachedUserRoles(roleIds, roleNames), TimeSpan.FromMinutes(10));
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) }
+                .RegisterPostEvictionCallback((k, _, _, _) => _trackedRoleKeys.TryRemove(k.ToString()!, out _));
+            cache.Set(cacheKey, new CachedUserRoles(roleIds, roleNames), opts);
             _trackedRoleKeys.TryAdd(cacheKey, 0);
         }
 
@@ -63,7 +65,9 @@ public sealed class PermissionService(
 
             if (cache != null)
             {
-                cache.Set(cacheKey, allForDb, TimeSpan.FromMinutes(10));
+                var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) }
+                    .RegisterPostEvictionCallback((k, _, _, _) => _trackedScopeKeys.TryRemove(k.ToString()!, out _));
+                cache.Set(cacheKey, allForDb, opts);
                 _trackedScopeKeys.TryAdd(cacheKey, 0);
             }
         }
@@ -98,7 +102,9 @@ public sealed class PermissionService(
 
         if (cache != null)
         {
-            cache.Set(cacheKey, rules, TimeSpan.FromMinutes(10));
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10) }
+                .RegisterPostEvictionCallback((k, _, _, _) => _trackedKeys.TryRemove(k.ToString()!, out _));
+            cache.Set(cacheKey, rules, opts);
             _trackedKeys.TryAdd(cacheKey, 0);
         }
 
@@ -395,8 +401,14 @@ public sealed class ExecutionService(
     ILogger<ExecutionService> logger,
     DatabaseProviderFactory providers,
     IDatabaseCache? databaseCache = null,
-    IUserStatusCache? userStatusCache = null)
+    IUserStatusCache? userStatusCache = null,
+    MetadataService? metadata = null)
 {
+    private sealed class BatchExecutionTracker
+    {
+        public string? SqlText { get; set; }
+        public int LineOffset { get; set; }
+    }
     private readonly ConcurrentDictionary<Guid, (string UserId, Guid DatabaseId, CancellationTokenSource Cts)> _running = new();
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _userSlots = new();
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _dbSlots = new();
@@ -711,9 +723,10 @@ public sealed class ExecutionService(
                 return result;
             }
 
+            var batchTracker = new BatchExecutionTracker();
             try
             {
-                await RunAsync(database, dbDesc?.DecryptedConnectionString, options, analysis, result, timeout, maxRows, cts.Token);
+                await RunAsync(database, dbDesc?.DecryptedConnectionString, options, analysis, result, timeout, maxRows, batchTracker, cts.Token);
                 result.Outcome = "Success";
 
                 var canUnmask = permissions.Resolve(Perm.Unmask, rules);
@@ -734,7 +747,11 @@ public sealed class ExecutionService(
             catch (Exception ex)
             {
                 var provider = providers.GetProvider(database.Engine);
-                var (outcome, errorMsg, errorLine) = provider.TranslateException(ex, timeout);
+                var (outcome, errorMsg, errorLine) = provider.TranslateException(ex, timeout, batchTracker.SqlText);
+                if (errorLine.HasValue && batchTracker.LineOffset > 0)
+                {
+                    errorLine = errorLine.Value + batchTracker.LineOffset;
+                }
                 if (outcome != "Timeout")
                 {
                     logger.LogWarning(ex, "Query execution failed");
@@ -783,6 +800,10 @@ public sealed class ExecutionService(
                     });
                     await db2.SaveChangesAsync();
                     var limit = await settings.GetIntAsync("HistoryLimit");
+                    if (_historyWriteCounts.Count > 2000)
+                    {
+                        _historyWriteCounts.Clear();
+                    }
                     var writeCount = _historyWriteCounts.AddOrUpdate(actor.UserId, 1, (_, c) => c + 1);
                     if (limit <= 10 || writeCount % 10 == 0)
                     {
@@ -925,11 +946,20 @@ public sealed class ExecutionService(
             return result;
         }
 
+        var explainSql = sql;
         try
         {
             var provider = providers.GetProvider(database.Engine);
             var connectionString = dbDesc?.DecryptedConnectionString ?? crypto.Decrypt(database.EncryptedConnectionString);
-            var plan = await provider.ExplainPlanAsync(connectionString, sql, timeout, ct);
+            if (database.Engine == DatabaseEngine.PostgreSql)
+            {
+                var pgMetadata = await TryGetPostgresMetadataAsync(database);
+                if (pgMetadata is { Count: > 0 })
+                {
+                    explainSql = PostgresSqlIdentifierNormalizer.Normalize(explainSql, pgMetadata);
+                }
+            }
+            var plan = await provider.ExplainPlanAsync(connectionString, explainSql, timeout, ct);
             if (plan is not null)
             {
                 result.Outcome = "Success";
@@ -950,7 +980,7 @@ public sealed class ExecutionService(
         catch (Exception ex)
         {
             var provider = providers.GetProvider(database.Engine);
-            var (outcome, errorMsg, errorLine) = provider.TranslateException(ex, timeout);
+            var (outcome, errorMsg, errorLine) = provider.TranslateException(ex, timeout, explainSql);
             logger.LogWarning(ex, "Explain plan failed");
             result.Outcome = outcome;
             result.Error = errorMsg;
@@ -1160,6 +1190,10 @@ public sealed class ExecutionService(
 
         if (hasDml && !isMySqlDdl)
         {
+            var pgMetadata = database.Engine == DatabaseEngine.PostgreSql
+                ? await TryGetPostgresMetadataAsync(database)
+                : null;
+
             await using var connection = provider.CreateConnection(connectionString);
             await connection.OpenAsync(ct);
             await using var tx = await connection.BeginTransactionAsync(ct);
@@ -1172,6 +1206,10 @@ public sealed class ExecutionService(
                     cmd.CommandTimeout = timeout;
 
                     var commandText = batch;
+                    if (pgMetadata is { Count: > 0 })
+                    {
+                        commandText = PostgresSqlIdentifierNormalizer.Normalize(commandText, pgMetadata);
+                    }
                     if (options.Parameters.Count > 0)
                     {
                         foreach (var (paramName, paramVal) in options.Parameters)
@@ -1376,12 +1414,29 @@ public sealed class ExecutionService(
         };
     }
 
-    private async Task RunAsync(ManagedDatabase database, string? decryptedConnectionString, ExecutionOptions options, GateAnalysis analysis, ExecutionResult result, int timeout, int maxRows, CancellationToken ct)
+    private async Task<IReadOnlyList<DbObjectInfo>?> TryGetPostgresMetadataAsync(ManagedDatabase database)
+    {
+        if (database.Engine != DatabaseEngine.PostgreSql || metadata is null) return null;
+        try
+        {
+            return await metadata.GetAsync(database.Id);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not load PostgreSQL metadata for identifier normalization on database {DatabaseId}", database.Id);
+            return null;
+        }
+    }
+
+    private async Task RunAsync(ManagedDatabase database, string? decryptedConnectionString, ExecutionOptions options, GateAnalysis analysis, ExecutionResult result, int timeout, int maxRows, BatchExecutionTracker batchTracker, CancellationToken ct)
     {
         var provider = providers.GetProvider(database.Engine);
         var connectionString = !string.IsNullOrEmpty(decryptedConnectionString)
             ? decryptedConnectionString
             : crypto.Decrypt(database.EncryptedConnectionString);
+        var pgMetadata = database.Engine == DatabaseEngine.PostgreSql
+            ? await TryGetPostgresMetadataAsync(database)
+            : null;
         await using var connection = provider.CreateConnection(connectionString);
         provider.RegisterMessageListener(connection, msg => result.Messages.Add(msg));
         await connection.OpenAsync(ct);
@@ -1398,10 +1453,15 @@ public sealed class ExecutionService(
                 await roCmd.ExecuteNonQueryAsync(ct);
             }
 
-            foreach (var batch in analysis.Batches)
+            for (var batchIndex = 0; batchIndex < analysis.Batches.Count; batchIndex++)
             {
+                var batch = analysis.Batches[batchIndex];
                 await using var cmd = connection.CreateCommand();
                 var commandText = batch;
+                if (pgMetadata is { Count: > 0 })
+                {
+                    commandText = PostgresSqlIdentifierNormalizer.Normalize(commandText, pgMetadata);
+                }
                 if (options.Parameters.Count > 0)
                 {
                     foreach (var (paramName, paramVal) in options.Parameters)
@@ -1420,6 +1480,8 @@ public sealed class ExecutionService(
                         cmd.Parameters.Add(p);
                     }
                 }
+                batchTracker.SqlText = commandText;
+                batchTracker.LineOffset = batchIndex < analysis.BatchOffsets.Count ? analysis.BatchOffsets[batchIndex] : 0;
                 cmd.CommandText = commandText;
                 cmd.CommandTimeout = timeout;
                 if (tx is not null) cmd.Transaction = tx;
@@ -1431,10 +1493,10 @@ public sealed class ExecutionService(
                     {
                         var set = new ResultSetDto();
                         for (var i = 0; i < reader.FieldCount; i++) set.Columns.Add(reader.GetName(i));
+                        var values = new object[reader.FieldCount];
                         while (await reader.ReadAsync(ct))
                         {
                             if (set.Rows.Count >= maxRows) { set.Truncated = true; break; }
-                            var values = new object[reader.FieldCount];
                             reader.GetValues(values);
                             var row = new object?[reader.FieldCount];
                             for (var i = 0; i < values.Length; i++) row[i] = Normalize(values[i]);

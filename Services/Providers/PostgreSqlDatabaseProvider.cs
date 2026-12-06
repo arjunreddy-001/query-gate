@@ -157,13 +157,18 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
         }
     }
 
-    public (string Outcome, string ErrorMessage, int? ErrorLine) TranslateException(Exception ex, int timeoutSeconds)
+    public (string Outcome, string ErrorMessage, int? ErrorLine) TranslateException(Exception ex, int timeoutSeconds) =>
+        TranslateException(ex, timeoutSeconds, null);
+
+    public (string Outcome, string ErrorMessage, int? ErrorLine) TranslateException(Exception ex, int timeoutSeconds, string? sqlText)
     {
         if (ex is PostgresException pe)
         {
             var isTimeout = pe.SqlState == "57014"; // query_canceled
             var msg = isTimeout ? $"Query timed out after {timeoutSeconds}s." : pe.MessageText ?? pe.Message;
-            var line = int.TryParse(pe.Line, out var l) && l > 0 ? (int?)l : null;
+            int? line = !isTimeout && pe.Position > 0 && !string.IsNullOrEmpty(sqlText)
+                ? GetLineFromPosition(sqlText, pe.Position)
+                : null;
             return (isTimeout ? "Timeout" : "Error", msg, line);
         }
         if (ex is NpgsqlException nex && (nex.InnerException is TimeoutException || nex.Message.Contains("timeout", StringComparison.OrdinalIgnoreCase)))
@@ -175,6 +180,17 @@ public sealed class PostgreSqlDatabaseProvider : IDatabaseProvider, IDisposable
             return ("Timeout", $"Query timed out after {timeoutSeconds}s.", null);
         }
         return ("Error", ex.Message, null);
+    }
+
+    internal static int GetLineFromPosition(string sqlText, int oneBasedPosition)
+    {
+        var limit = Math.Clamp(oneBasedPosition - 1, 0, sqlText.Length);
+        var line = 1;
+        for (var i = 0; i < limit; i++)
+        {
+            if (sqlText[i] == '\n') line++;
+        }
+        return line;
     }
 
     public async Task<List<DbObjectInfo>> LoadMetadataAsync(string connectionString, CancellationToken ct = default)

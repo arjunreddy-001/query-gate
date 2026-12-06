@@ -112,5 +112,58 @@ public class LiveContainerIntegrationTests : IAsyncLifetime
         var plan = await provider.ExplainPlanAsync(connStr, "SELECT c.name, o.amount FROM customers c JOIN orders o ON c.id = o.customer_id;", 30);
         Assert.NotNull(plan);
         Assert.True(plan.TotalCost > 0 || !string.IsNullOrWhiteSpace(plan.RawXml));
+
+        // 7. Mixed-case PascalCase table and column resolution + accurate SQL error line
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                CREATE TABLE "public"."AppLogs" (
+                    "Id" BIGSERIAL PRIMARY KEY,
+                    "Level" TEXT NOT NULL,
+                    "Message" TEXT NOT NULL
+                );
+                INSERT INTO "public"."AppLogs" ("Level", "Message")
+                VALUES ('Error', 'Database failure'), ('Info', 'Started');
+                """;
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var mixedMeta = await provider.LoadMetadataAsync(connStr);
+
+        var q1 = PostgresSqlIdentifierNormalizer.Normalize("SELECT * FROM \"public\".\"AppLogs\" WHERE Level = 'Error' LIMIT 100;", mixedMeta);
+        var q2 = PostgresSqlIdentifierNormalizer.Normalize("SELECT * FROM public.AppLogs LIMIT 100;", mixedMeta);
+
+        await using (var conn = new NpgsqlConnection(connStr))
+        {
+            await conn.OpenAsync();
+            await using (var cmd1 = new NpgsqlCommand(q1, conn))
+            await using (var r1 = await cmd1.ExecuteReaderAsync())
+            {
+                Assert.True(await r1.ReadAsync());
+                Assert.Equal("Error", r1.GetString(r1.GetOrdinal("Level")));
+                Assert.False(await r1.ReadAsync());
+            }
+
+            await using (var cmd2 = new NpgsqlCommand(q2, conn))
+            await using (var r2 = await cmd2.ExecuteReaderAsync())
+            {
+                var count = 0;
+                while (await r2.ReadAsync()) count++;
+                Assert.Equal(2, count);
+            }
+
+            var badSql = "SELECT *\nFROM \"public\".\"AppLogs\"\nWHERE MissingCol = 'Error';";
+            var pgEx = await Assert.ThrowsAsync<PostgresException>(async () =>
+            {
+                await using var badCmd = new NpgsqlCommand(badSql, conn);
+                await badCmd.ExecuteReaderAsync();
+            });
+            var (outcome, errMsg, errLine) = provider.TranslateException(pgEx, 30, badSql);
+            Assert.Equal("Error", outcome);
+            Assert.Contains("missingcol", errMsg, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(3, errLine);
+        }
     }
 }

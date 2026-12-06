@@ -1,8 +1,8 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DbAccessManager.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace DbAccessManager.Services;
 
@@ -41,7 +41,7 @@ public static class DataMaskingService
     }
 
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
-    private static readonly ConcurrentDictionary<Guid, MaskingConfigCache> _tenantConfigCache = new();
+    private static readonly MemoryCache _tenantConfigCache = new(new MemoryCacheOptions { SizeLimit = 256 });
 
     public enum MaskingStrategy
     {
@@ -64,9 +64,9 @@ public static class DataMaskingService
     public static void InvalidateCache(Guid? tenantId = null)
     {
         if (tenantId.HasValue)
-            _tenantConfigCache.TryRemove(tenantId.Value, out _);
+            _tenantConfigCache.Remove(tenantId.Value);
         else
-            _tenantConfigCache.Clear();
+            _tenantConfigCache.Compact(1.0);
     }
 
     public static string StandardBadgeClass(string standard) => standard.ToUpperInvariant() switch
@@ -212,7 +212,7 @@ public static class DataMaskingService
     {
         await using var db = await factory.CreateDbContextAsync();
         var tenantId = db.CurrentTenantId ?? Guid.Empty;
-        if (_tenantConfigCache.TryGetValue(tenantId, out var cached) &&
+        if (_tenantConfigCache.TryGetValue(tenantId, out MaskingConfigCache? cached) && cached is not null &&
             DateTimeOffset.UtcNow - cached.LoadedAt < CacheTtl)
         {
             return (cached.Rules, cached.Enabled);
@@ -254,7 +254,10 @@ public static class DataMaskingService
             rules = GetDefaultRules();
         }
 
-        _tenantConfigCache[tenantId] = new MaskingConfigCache { Rules = rules, Enabled = enabled, LoadedAt = DateTimeOffset.UtcNow };
+        _tenantConfigCache.Set(
+            tenantId,
+            new MaskingConfigCache { Rules = rules, Enabled = enabled, LoadedAt = DateTimeOffset.UtcNow },
+            new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = CacheTtl });
         return (rules, enabled);
     }
 
@@ -308,7 +311,10 @@ public static class DataMaskingService
 
         await db.SaveChangesAsync();
         var tenantId = db.CurrentTenantId ?? Guid.Empty;
-        _tenantConfigCache[tenantId] = new MaskingConfigCache { Rules = rules, Enabled = enabled, LoadedAt = DateTimeOffset.UtcNow };
+        _tenantConfigCache.Set(
+            tenantId,
+            new MaskingConfigCache { Rules = rules, Enabled = enabled, LoadedAt = DateTimeOffset.UtcNow },
+            new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = CacheTtl });
     }
 
     public static void ApplyMasking(ExecutionResult result, IReadOnlyList<MaskingRule>? rules = null)

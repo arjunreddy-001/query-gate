@@ -61,7 +61,12 @@ public sealed class DatabaseCache(
 
         if (cache != null)
         {
-            cache.Set(key, descriptor, TimeSpan.FromMinutes(30));
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(30) }
+                .RegisterPostEvictionCallback((_, _, _, state) =>
+                {
+                    if (state is Guid id) _tracked.TryRemove(id, out _);
+                }, databaseId);
+            cache.Set(key, descriptor, opts);
             _tracked.TryAdd(databaseId, 0);
         }
 

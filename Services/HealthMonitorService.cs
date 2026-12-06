@@ -4,6 +4,7 @@ using DbAccessManager.Data;
 using DbAccessManager.Security;
 using DbAccessManager.Services.Providers;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -28,11 +29,22 @@ public sealed class HealthMonitorService(
     NotificationService notifications,
     WebhookService webhooks,
     ILogger<HealthMonitorService> logger,
-    ExecutionService? executionService = null) : BackgroundService
+    ExecutionService? executionService = null,
+    IConfiguration? configuration = null) : BackgroundService
 {
-    private const int PollIntervalSeconds = 60;
+    private const int DefaultPollIntervalSeconds = 120;
+    private const int DefaultTelemetryEveryNCycles = 5;
+    private const int MaxProbeConcurrency = 4;
+
+    private readonly int _pollIntervalSeconds = Math.Max(10, configuration?.GetValue<int?>("HealthMonitor:PollIntervalSeconds") ?? DefaultPollIntervalSeconds);
+    private readonly int _telemetryEveryNCycles = Math.Max(1, configuration?.GetValue<int?>("HealthMonitor:TelemetryEveryNCycles") ?? DefaultTelemetryEveryNCycles);
     private readonly ConcurrentDictionary<Guid, HealthResult> _results = new();
     private readonly ConcurrentDictionary<Guid, byte> _probing = new();
+    private long _cycleCount;
+
+    public event Action? HealthChanged;
+
+    private sealed record AuditStatsRow(int Total, int Errors, long P95Ms);
 
     public IReadOnlyList<HealthResult> GetAll(Guid? tenantId = null)
     {
@@ -63,7 +75,9 @@ public sealed class HealthMonitorService(
                 return null;
             }
 
-            return await ProbeOneAsync(managedDb, ct);
+            var result = await ProbeOneAsync(managedDb, includeTelemetry: true, ct);
+            NotifyHealthChanged();
+            return result;
         }
         finally
         {
@@ -80,7 +94,11 @@ public sealed class HealthMonitorService(
             query = query.Where(d => d.TenantId == tenantId.Value);
         }
         var list = await query.ToListAsync(ct);
-        await Task.WhenAll(list.Select(d => ProbeOneAsync(d, ct)));
+        await Parallel.ForEachAsync(
+            list,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxProbeConcurrency, CancellationToken = ct },
+            async (d, token) => await ProbeOneAsync(d, includeTelemetry: true, token));
+        NotifyHealthChanged();
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -99,13 +117,18 @@ public sealed class HealthMonitorService(
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(PollIntervalSeconds), stoppingToken);
+                await Task.Delay(TimeSpan.FromSeconds(_pollIntervalSeconds), stoppingToken);
             }
             catch (OperationCanceledException)
             {
                 break;
             }
         }
+    }
+
+    private void NotifyHealthChanged()
+    {
+        try { HealthChanged?.Invoke(); } catch { }
     }
 
     private async Task ProbeAllAsync(CancellationToken ct)
@@ -125,10 +148,18 @@ public sealed class HealthMonitorService(
             }
         }
 
-        await Task.WhenAll(activeDatabases.Select(d => ProbeOneAsync(d, ct)));
+        var cycle = Interlocked.Increment(ref _cycleCount) - 1;
+        var includeTelemetry = cycle % _telemetryEveryNCycles == 0;
+
+        await Parallel.ForEachAsync(
+            activeDatabases,
+            new ParallelOptions { MaxDegreeOfParallelism = MaxProbeConcurrency, CancellationToken = ct },
+            async (d, token) => await ProbeOneAsync(d, includeTelemetry, token));
+
+        NotifyHealthChanged();
     }
 
-    private async Task<HealthResult> ProbeOneAsync(ManagedDatabase d, CancellationToken ct)
+    private async Task<HealthResult> ProbeOneAsync(ManagedDatabase d, bool includeTelemetry, CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
         var prev = _results.GetValueOrDefault(d.Id);
@@ -142,17 +173,24 @@ public sealed class HealthMonitorService(
             (ok, message) = await provider.TestAsync(connStr);
             if (ok)
             {
-                var targetTelem = await provider.CollectTelemetryAsync(connStr, ct);
-                var auditStats = await CalculateAuditStatsAsync(d.Id, ct);
                 var inFlight = executionService?.GetInFlightQueryCount(d.Id) ?? 0;
-
-                telemetry = targetTelem with
+                if (includeTelemetry)
                 {
-                    InFlightQueries = inFlight,
-                    AuditTotal24h = auditStats.Total,
-                    AuditErrorRate24h = auditStats.ErrorRate,
-                    AuditP95Ms24h = auditStats.P95Ms
-                };
+                    var targetTelem = await provider.CollectTelemetryAsync(connStr, ct);
+                    var auditStats = await CalculateAuditStatsAsync(d.Id, ct);
+
+                    telemetry = targetTelem with
+                    {
+                        InFlightQueries = inFlight,
+                        AuditTotal24h = auditStats.Total,
+                        AuditErrorRate24h = auditStats.ErrorRate,
+                        AuditP95Ms24h = auditStats.P95Ms
+                    };
+                }
+                else if (prev?.Telemetry is not null)
+                {
+                    telemetry = prev.Telemetry with { InFlightQueries = inFlight };
+                }
             }
         }
         catch (Exception ex)
@@ -184,16 +222,46 @@ public sealed class HealthMonitorService(
         return result;
     }
 
-    private async Task<(int Total, double ErrorRate, long P95Ms)> CalculateAuditStatsAsync(Guid databaseId, CancellationToken ct)
+    public async Task<(int Total, double ErrorRate, long P95Ms)> CalculateAuditStatsAsync(Guid databaseId, CancellationToken ct)
     {
         try
         {
             await using var db = await factory.CreateDbContextAsync(ct);
             var since = DateTimeOffset.UtcNow.AddHours(-24);
-            var entries = await db.AuditLogs.IgnoreQueryFilters().AsNoTracking()
-                .Where(a => a.DatabaseId == databaseId && a.Timestamp >= since && (a.Category == "Query" || a.Category == "ScriptExecution" || a.Category == "Execution"))
-                .Select(a => new { a.Outcome, a.DurationMs })
+
+            if (db.Database.IsNpgsql())
+            {
+                var row = await db.Database.SqlQueryRaw<AuditStatsRow>(
+                    @"SELECT COUNT(*)::int AS ""Total"",
+                             COUNT(*) FILTER (WHERE ""Outcome"" <> 'Success')::int AS ""Errors"",
+                             COALESCE(CEIL(percentile_cont(0.95) WITHIN GROUP (ORDER BY ""DurationMs"") FILTER (WHERE ""DurationMs"" IS NOT NULL)), 0)::bigint AS ""P95Ms""
+                      FROM ""AuditLogs""
+                      WHERE ""DatabaseId"" = {0}
+                        AND ""Timestamp"" >= {1}
+                        AND ""Category"" IN ('Query', 'ScriptExecution', 'Execution')",
+                    databaseId, since).FirstOrDefaultAsync(ct);
+
+                if (row is null || row.Total == 0) return (0, 0, 0);
+                var pgErrorRate = Math.Round((double)row.Errors / row.Total * 100.0, 1);
+                return (row.Total, pgErrorRate, row.P95Ms);
+            }
+
+            var isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+            var query = db.AuditLogs.IgnoreQueryFilters().AsNoTracking()
+                .Where(a => a.DatabaseId == databaseId && (a.Category == "Query" || a.Category == "ScriptExecution" || a.Category == "Execution"));
+            if (!isSqlite)
+            {
+                query = query.Where(a => a.Timestamp >= since);
+            }
+
+            var entries = await query
+                .Select(a => new { a.Outcome, a.DurationMs, a.Timestamp })
                 .ToListAsync(ct);
+
+            if (isSqlite)
+            {
+                entries = entries.Where(e => e.Timestamp >= since).ToList();
+            }
 
             if (entries.Count == 0) return (0, 0, 0);
 

@@ -123,7 +123,7 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     .AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IPasswordHasher<ApplicationUser>, BcryptPasswordHasher<ApplicationUser>>();
-builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
+builder.Services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(15));
 builder.Services.AddHealthChecks();
 builder.Services.ConfigureApplicationCookie(options =>
 {
@@ -137,9 +137,17 @@ builder.Services.ConfigureApplicationCookie(options =>
     {
         await original(context);
         if (context.Principal is null) return;
+        var userId = context.Principal.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (string.IsNullOrEmpty(userId))
+        {
+            context.RejectPrincipal();
+            await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
+            return;
+        }
+        var userCache = context.HttpContext.RequestServices.GetRequiredService<IUserStatusCache>();
         var users = context.HttpContext.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
-        var user = await users.GetUserAsync(context.Principal);
-        if (user is null || !user.CanSignIn(DateTimeOffset.UtcNow))
+        var status = await userCache.GetOrLoadAsync(userId, users);
+        if (status is null || !status.CanSignIn(DateTimeOffset.UtcNow))
         {
             context.RejectPrincipal();
             await context.HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
@@ -194,6 +202,7 @@ builder.Services.AddScoped<CircuitHandler, TenantCircuitHandler>();
 builder.Services.AddScoped<ClientInfo>();
 builder.Services.AddScoped<CircuitHandler, ClientInfoCircuitHandler>();
 builder.Services.AddScoped<ToastService>();
+builder.Services.AddSingleton<MaintenanceSignal>();
 builder.Services.AddHostedService<MaintenanceWorker>();
 builder.Services.AddSingleton<HealthMonitorService>();
 builder.Services.AddSingleton<InsightsService>();

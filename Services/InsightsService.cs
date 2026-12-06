@@ -2,6 +2,8 @@ using DbAccessManager.Data;
 using DbAccessManager.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace DbAccessManager.Services;
 
@@ -288,29 +290,56 @@ public sealed class InsightsService(
         var allDbNames = await db.ManagedDatabases.IgnoreQueryFilters().AsNoTracking()
             .Where(d => d.TenantId == tenantId || d.IsSystemDatabase)
             .Select(d => new { d.Id, d.Name, d.Environment, d.Engine })
-            .ToDictionaryAsync(d => d.Id, ct);
+            .ToDictionaryAsync(d => d.Id, d => (d.Id, d.Name, d.Environment, d.Engine), ct);
 
-        var auditRows = await LoadAuditSamplesAsync(db, userId, sinceOffset, ignoreQueryFilters: false, ct);
+        ExecutionMetricsSummary execSummary;
+        List<DailyTrendPoint> dailyTrend;
+        List<UserTopDatabaseRow> topDatabases;
+        List<DeniedQueryHint> recentDenials;
 
-        var execSamples = auditRows.Where(a => IsExecutionRecord(a.Category, a.Action)).ToList();
-        var execSummary = SummarizeExecutions(execSamples, now);
-        var dailyTrend = BuildDailyTrend(execSamples, days, now);
+        if (db.Database.IsNpgsql())
+        {
+            var pg = await LoadUserAuditRollupPostgresAsync(db, userId, sinceOffset, days, now, allDbNames, ct);
+            execSummary = pg.Summary;
+            dailyTrend = pg.Trend;
+            topDatabases = pg.TopDatabases;
+            recentDenials = pg.RecentDenials;
+        }
+        else
+        {
+            var auditRows = await LoadAuditSamplesAsync(db, userId, sinceOffset, ignoreQueryFilters: false, ct);
+            var execSamples = auditRows.Where(a => IsExecutionRecord(a.Category, a.Action)).ToList();
+            execSummary = SummarizeExecutions(execSamples, now);
+            dailyTrend = BuildDailyTrend(execSamples, days, now);
 
-        var topDatabases = execSamples
-            .Where(s => s.DatabaseId.HasValue && allDbNames.ContainsKey(s.DatabaseId.Value))
-            .GroupBy(s => s.DatabaseId!.Value)
-            .Select(g =>
-            {
-                var info = allDbNames[g.Key];
-                var count = g.Count();
-                var issues = g.Count(x => IsDenied(x.Outcome) || IsError(x.Outcome));
-                var avgMs = count > 0 ? (long)Math.Round(g.Average(x => x.DurationMs)) : 0;
-                return new UserTopDatabaseRow(info.Id, info.Name, info.Environment, info.Engine, count, issues, avgMs);
-            })
-            .OrderByDescending(r => r.QueryCount)
-            .ThenBy(r => r.Name)
-            .Take(5)
-            .ToList();
+            topDatabases = execSamples
+                .Where(s => s.DatabaseId.HasValue && allDbNames.ContainsKey(s.DatabaseId.Value))
+                .GroupBy(s => s.DatabaseId!.Value)
+                .Select(g =>
+                {
+                    var info = allDbNames[g.Key];
+                    var count = g.Count();
+                    var issues = g.Count(x => IsDenied(x.Outcome) || IsError(x.Outcome));
+                    var avgMs = count > 0 ? (long)Math.Round(g.Average(x => x.DurationMs)) : 0;
+                    return new UserTopDatabaseRow(info.Id, info.Name, info.Environment, info.Engine, count, issues, avgMs);
+                })
+                .OrderByDescending(r => r.QueryCount)
+                .ThenBy(r => r.Name)
+                .Take(5)
+                .ToList();
+
+            recentDenials = execSamples
+                .Where(s => IsDenied(s.Outcome))
+                .Take(5)
+                .Select(s => new DeniedQueryHint(
+                    s.Id,
+                    s.Timestamp,
+                    s.DatabaseId.HasValue && allDbNames.TryGetValue(s.DatabaseId.Value, out var dInfo)
+                        ? dInfo.Name
+                        : (s.DatabaseName ?? "Database"),
+                    TruncateReason(s.Details, 120)))
+                .ToList();
+        }
 
         var rawGrants = await db.PermissionGrants.AsNoTracking()
             .Where(g => g.UserId == userId && g.EndsAt != null)
@@ -333,18 +362,6 @@ public sealed class InsightsService(
                 g.EndsAt!.Value,
                 g.EndsAt!.Value <= now.AddHours(24)))
             .Take(8)
-            .ToList();
-
-        var recentDenials = execSamples
-            .Where(s => IsDenied(s.Outcome))
-            .Take(5)
-            .Select(s => new DeniedQueryHint(
-                s.Id,
-                s.Timestamp,
-                s.DatabaseId.HasValue && allDbNames.TryGetValue(s.DatabaseId.Value, out var dInfo)
-                    ? dInfo.Name
-                    : (s.DatabaseName ?? "Database"),
-                TruncateReason(s.Details, 120)))
             .ToList();
 
         var pendingAccess = await db.AccessRequests.CountAsync(r => r.RequesterId == userId && r.Status == RequestStatus.Pending, ct);
@@ -397,22 +414,6 @@ public sealed class InsightsService(
             .ThenBy(d => d.Name)
             .ToListAsync(ct);
 
-        var auditRows = await LoadAuditSamplesAsync(db, userId: null, sinceOffset, ignoreQueryFilters: false, ct);
-
-        var execSamples = auditRows.Where(a => IsExecutionRecord(a.Category, a.Action)).ToList();
-        var execSummary = SummarizeExecutions(execSamples, now);
-        var dailyTrend = BuildDailyTrend(execSamples, days, now);
-
-        var maskedQueryCount = execSamples.Count(s => s.Details is not null && s.Details.StartsWith("[Masked:", StringComparison.OrdinalIgnoreCase));
-        var exportCount = auditRows.Count(a => string.Equals(a.Category, "Export", StringComparison.OrdinalIgnoreCase) && string.Equals(a.Outcome, "Success", StringComparison.OrdinalIgnoreCase));
-
-        var outcomeBreakdown = new List<BreakdownSegment>
-        {
-            new("Success", execSummary.SuccessCount, "ok"),
-            new("Denied", execSummary.DeniedCount, "warn"),
-            new("Failed / Timeout", execSummary.ErrorCount, "bad")
-        };
-
         var memberships = await db.UserTenantMemberships.AsNoTracking().ToListAsync(ct);
         var memberIds = memberships.Select(m => m.UserId).Distinct().ToList();
         var memberUsers = memberIds.Count == 0
@@ -435,85 +436,139 @@ public sealed class InsightsService(
             u => u.Id,
             u => !string.IsNullOrWhiteSpace(u.DisplayName) ? u.DisplayName : (u.Email ?? u.Id));
 
-        var topUsers = execSamples
-            .Where(s => !string.IsNullOrEmpty(s.UserId))
-            .GroupBy(s => s.UserId!)
-            .Select(g =>
-            {
-                var total = g.Count();
-                var ok = g.Count(x => IsSuccess(x.Outcome));
-                var denied = g.Count(x => IsDenied(x.Outcome));
-                var err = g.Count(x => IsError(x.Outcome));
-                var avgMs = total > 0 ? (long)Math.Round(g.Average(x => x.DurationMs)) : 0;
-                var rate = total > 0 ? Math.Round(ok * 100.0 / total, 1) : 0;
-                var lastAt = g.Max(x => x.Timestamp);
-                var display = userDisplayMap.TryGetValue(g.Key, out var dName)
-                    ? dName
-                    : (g.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.UserName))?.UserName ?? g.Key);
-                return new AdminUserActivityRow(g.Key, display, total, ok, denied, err, rate, avgMs, lastAt);
-            })
-            .OrderByDescending(u => u.TotalQueries)
-            .ThenBy(u => u.UserDisplay)
-            .Take(8)
-            .ToList();
-
-        var execByDb = execSamples
-            .Where(s => s.DatabaseId.HasValue)
-            .GroupBy(s => s.DatabaseId!.Value)
-            .ToDictionary(g => g.Key, g => g.ToList());
-
+        ExecutionMetricsSummary execSummary;
+        List<DailyTrendPoint> dailyTrend;
+        int maskedQueryCount;
+        int exportCount;
+        List<AdminUserActivityRow> topUsers;
+        List<AdminDatabaseHotspotRow> hotspots;
+        List<AdminDenialHotspotRow> denialHotspots;
         int onlineDbs = 0, offlineDbs = 0, disabledDbs = 0;
-        var hotspots = new List<AdminDatabaseHotspotRow>(databases.Count);
-        foreach (var d in databases)
+
+        if (db.Database.IsNpgsql())
         {
-            var health = d.IsActive ? healthMonitor.Get(d.Id) : null;
-            if (!d.IsActive) disabledDbs++;
-            else if (health?.IsOnline == true) onlineDbs++;
-            else if (health is not null) offlineDbs++;
+            var pg = await LoadAdminAuditRollupPostgresAsync(db, sinceOffset, days, now, userDisplayMap, ct);
+            execSummary = pg.Summary;
+            dailyTrend = pg.Trend;
+            maskedQueryCount = pg.MaskedCount;
+            exportCount = pg.ExportCount;
+            topUsers = pg.TopUsers;
+            denialHotspots = pg.DenialHotspots;
 
-            var samples = execByDb.GetValueOrDefault(d.Id) ?? [];
-            var qCount = samples.Count;
-            var dCount = samples.Count(x => IsDenied(x.Outcome));
-            var eCount = samples.Count(x => IsError(x.Outcome));
-            var errRate = qCount > 0 ? Math.Round((dCount + eCount) * 100.0 / qCount, 1) : 0;
-            var p95 = ComputeP95(samples.Where(x => x.DurationMs > 0).Select(x => x.DurationMs).ToList());
+            hotspots = new List<AdminDatabaseHotspotRow>(databases.Count);
+            foreach (var d in databases)
+            {
+                var health = d.IsActive ? healthMonitor.Get(d.Id) : null;
+                if (!d.IsActive) disabledDbs++;
+                else if (health?.IsOnline == true) onlineDbs++;
+                else if (health is not null) offlineDbs++;
 
-            hotspots.Add(new AdminDatabaseHotspotRow(
-                d.Id,
-                d.Name,
-                d.Environment,
-                d.Engine,
-                d.IsActive,
-                health?.IsOnline,
-                health?.LatencyMs ?? 0,
-                health?.Telemetry?.ActiveConnections,
-                health?.Telemetry?.MaxConnections,
-                health?.Telemetry?.BlockedQueriesCount,
-                health?.Telemetry?.InFlightQueries,
-                qCount,
-                dCount,
-                eCount,
-                errRate,
-                p95));
+                pg.ByDatabase.TryGetValue(d.Id, out var dbRollup);
+                var qCount = dbRollup?.Total ?? 0;
+                var dCount = dbRollup?.Denied ?? 0;
+                var eCount = dbRollup?.Errors ?? 0;
+                var errRate = qCount > 0 ? Math.Round((dCount + eCount) * 100.0 / qCount, 1) : 0;
+                var p95 = dbRollup?.P95Ms ?? 0;
+
+                hotspots.Add(new AdminDatabaseHotspotRow(
+                    d.Id, d.Name, d.Environment, d.Engine, d.IsActive,
+                    health?.IsOnline, health?.LatencyMs ?? 0,
+                    health?.Telemetry?.ActiveConnections, health?.Telemetry?.MaxConnections,
+                    health?.Telemetry?.BlockedQueriesCount, health?.Telemetry?.InFlightQueries,
+                    qCount, dCount, eCount, errRate, p95));
+            }
+            hotspots = hotspots
+                .OrderByDescending(h => h.QueryCount)
+                .ThenByDescending(h => h.ErrorRate)
+                .ThenBy(h => h.Name)
+                .ToList();
+        }
+        else
+        {
+            var auditRows = await LoadAuditSamplesAsync(db, userId: null, sinceOffset, ignoreQueryFilters: false, ct);
+
+            var execSamples = auditRows.Where(a => IsExecutionRecord(a.Category, a.Action)).ToList();
+            execSummary = SummarizeExecutions(execSamples, now);
+            dailyTrend = BuildDailyTrend(execSamples, days, now);
+
+            maskedQueryCount = execSamples.Count(s => s.Details is not null && s.Details.StartsWith("[Masked:", StringComparison.OrdinalIgnoreCase));
+            exportCount = auditRows.Count(a => string.Equals(a.Category, "Export", StringComparison.OrdinalIgnoreCase) && string.Equals(a.Outcome, "Success", StringComparison.OrdinalIgnoreCase));
+
+            topUsers = execSamples
+                .Where(s => !string.IsNullOrEmpty(s.UserId))
+                .GroupBy(s => s.UserId!)
+                .Select(g =>
+                {
+                    var total = g.Count();
+                    var ok = g.Count(x => IsSuccess(x.Outcome));
+                    var denied = g.Count(x => IsDenied(x.Outcome));
+                    var err = g.Count(x => IsError(x.Outcome));
+                    var avgMs = total > 0 ? (long)Math.Round(g.Average(x => x.DurationMs)) : 0;
+                    var rate = total > 0 ? Math.Round(ok * 100.0 / total, 1) : 0;
+                    var lastAt = g.Max(x => x.Timestamp);
+                    var display = userDisplayMap.TryGetValue(g.Key, out var dName)
+                        ? dName
+                        : (g.FirstOrDefault(x => !string.IsNullOrWhiteSpace(x.UserName))?.UserName ?? g.Key);
+                    return new AdminUserActivityRow(g.Key, display, total, ok, denied, err, rate, avgMs, lastAt);
+                })
+                .OrderByDescending(u => u.TotalQueries)
+                .ThenBy(u => u.UserDisplay)
+                .Take(8)
+                .ToList();
+
+            var execByDb = execSamples
+                .Where(s => s.DatabaseId.HasValue)
+                .GroupBy(s => s.DatabaseId!.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            hotspots = new List<AdminDatabaseHotspotRow>(databases.Count);
+            foreach (var d in databases)
+            {
+                var health = d.IsActive ? healthMonitor.Get(d.Id) : null;
+                if (!d.IsActive) disabledDbs++;
+                else if (health?.IsOnline == true) onlineDbs++;
+                else if (health is not null) offlineDbs++;
+
+                var samples = execByDb.GetValueOrDefault(d.Id) ?? [];
+                var qCount = samples.Count;
+                var dCount = samples.Count(x => IsDenied(x.Outcome));
+                var eCount = samples.Count(x => IsError(x.Outcome));
+                var errRate = qCount > 0 ? Math.Round((dCount + eCount) * 100.0 / qCount, 1) : 0;
+                var p95 = ComputeP95(samples.Where(x => x.DurationMs > 0).Select(x => x.DurationMs).ToList());
+
+                hotspots.Add(new AdminDatabaseHotspotRow(
+                    d.Id, d.Name, d.Environment, d.Engine, d.IsActive,
+                    health?.IsOnline, health?.LatencyMs ?? 0,
+                    health?.Telemetry?.ActiveConnections, health?.Telemetry?.MaxConnections,
+                    health?.Telemetry?.BlockedQueriesCount, health?.Telemetry?.InFlightQueries,
+                    qCount, dCount, eCount, errRate, p95));
+            }
+
+            hotspots = hotspots
+                .OrderByDescending(h => h.QueryCount)
+                .ThenByDescending(h => h.ErrorRate)
+                .ThenBy(h => h.Name)
+                .ToList();
+
+            denialHotspots = execSamples
+                .Where(s => IsDenied(s.Outcome))
+                .GroupBy(s => new
+                {
+                    Subject = !string.IsNullOrWhiteSpace(s.UserName) ? s.UserName! : (s.UserId ?? "Unknown"),
+                    Detail = TruncateReason(s.Details, 90)
+                })
+                .Select(g => new AdminDenialHotspotRow(g.Key.Subject, g.Key.Detail, g.Count()))
+                .OrderByDescending(x => x.Count)
+                .Take(6)
+                .ToList();
         }
 
-        hotspots = hotspots
-            .OrderByDescending(h => h.QueryCount)
-            .ThenByDescending(h => h.ErrorRate)
-            .ThenBy(h => h.Name)
-            .ToList();
-
-        var denialHotspots = execSamples
-            .Where(s => IsDenied(s.Outcome))
-            .GroupBy(s => new
-            {
-                Subject = !string.IsNullOrWhiteSpace(s.UserName) ? s.UserName! : (s.UserId ?? "Unknown"),
-                Detail = TruncateReason(s.Details, 90)
-            })
-            .Select(g => new AdminDenialHotspotRow(g.Key.Subject, g.Key.Detail, g.Count()))
-            .OrderByDescending(x => x.Count)
-            .Take(6)
-            .ToList();
+        var outcomeBreakdown = new List<BreakdownSegment>
+        {
+            new("Success", execSummary.SuccessCount, "ok"),
+            new("Denied", execSummary.DeniedCount, "warn"),
+            new("Failed / Timeout", execSummary.ErrorCount, "bad")
+        };
 
         var rawActiveGrants = await db.PermissionGrants.AsNoTracking()
             .Where(g => g.Effect == PermissionEffect.Allow)
@@ -564,7 +619,7 @@ public sealed class InsightsService(
             allPendingDates.Count,
             oldestPendingHours);
 
-        var appLogs24h = await LoadAppLogLevels24hAsync(db, tenantId, since24h, ct);
+        var (appErrors24h, appWarnings24h) = await LoadAppLogCounts24hAsync(db, tenantId, since24h, ct);
 
         var dto = new AdminInsightsDto(
             days,
@@ -572,8 +627,8 @@ public sealed class InsightsService(
             execSummary,
             maskedQueryCount,
             exportCount,
-            appLogs24h.Count(l => l == "Error"),
-            appLogs24h.Count(l => l == "Warning"),
+            appErrors24h,
+            appWarnings24h,
             onlineDbs,
             offlineDbs,
             disabledDbs,
@@ -633,15 +688,32 @@ public sealed class InsightsService(
 
         var customDomainCount = await db.TenantDomains.IgnoreQueryFilters().CountAsync(ct);
 
-        var auditRows = await LoadAuditSamplesAsync(db, userId: null, sinceOffset, ignoreQueryFilters: true, ct);
+        ExecutionMetricsSummary execSummary;
+        List<DailyTrendPoint> dailyTrend;
+        int platformAuditCount;
+        Dictionary<Guid, SqlTenantRollup>? pgByTenant = null;
+        Dictionary<Guid, List<ExecutionSample>>? execByTenant = null;
 
-        var execSamples = auditRows.Where(a => IsExecutionRecord(a.Category, a.Action)).ToList();
-        var execSummary = SummarizeExecutions(execSamples, now);
-        var dailyTrend = BuildDailyTrend(execSamples, days, now);
-        var platformAuditCount = auditRows.Count(a => a.TenantId == WellKnownTenants.Platform || a.Category == "Platform");
+        if (db.Database.IsNpgsql())
+        {
+            var pg = await LoadPlatformAuditRollupPostgresAsync(db, sinceOffset, days, now, ct);
+            execSummary = pg.Summary;
+            dailyTrend = pg.Trend;
+            platformAuditCount = pg.PlatformAuditCount;
+            pgByTenant = pg.ByTenant;
+        }
+        else
+        {
+            var auditRows = await LoadAuditSamplesAsync(db, userId: null, sinceOffset, ignoreQueryFilters: true, ct);
 
-        var errorLogs24h = await LoadPlatformErrorTenantIds24hAsync(db, since24h, ct);
-        var errorsByTenant = errorLogs24h.GroupBy(id => id).ToDictionary(g => g.Key, g => g.Count());
+            var execSamples = auditRows.Where(a => IsExecutionRecord(a.Category, a.Action)).ToList();
+            execSummary = SummarizeExecutions(execSamples, now);
+            dailyTrend = BuildDailyTrend(execSamples, days, now);
+            platformAuditCount = auditRows.Count(a => a.TenantId == WellKnownTenants.Platform || a.Category == "Platform");
+            execByTenant = execSamples.GroupBy(s => s.TenantId).ToDictionary(g => g.Key, g => g.ToList());
+        }
+
+        var (errorsByTenant, totalErrors24h) = await LoadPlatformErrorCounts24hAsync(db, since24h, ct);
 
         var pendingAccessByTenant = await db.AccessRequests.IgnoreQueryFilters().AsNoTracking()
             .Where(r => r.Status == RequestStatus.Pending)
@@ -654,7 +726,6 @@ public sealed class InsightsService(
             .Select(g => new { TenantId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.TenantId, x => x.Count, ct);
 
-        var execByTenant = execSamples.GroupBy(s => s.TenantId).ToDictionary(g => g.Key, g => g.ToList());
         var dbsByTenant = databases.GroupBy(d => d.TenantId).ToDictionary(g => g.Key, g => g.ToList());
 
         int totalOnlineDbs = 0, totalOfflineDbs = 0, totalDisabledDbs = 0;
@@ -685,17 +756,33 @@ public sealed class InsightsService(
                 }
             }
 
-            var tSamples = execByTenant.GetValueOrDefault(t.Id) ?? [];
-            var qCount = tSamples.Count;
-            var dCount = tSamples.Count(x => IsDenied(x.Outcome));
-            var eCount = tSamples.Count(x => IsError(x.Outcome));
+            int qCount, dCount, eCount;
+            long avgLatency, p95Latency;
+            DateTimeOffset? lastActivity;
+            if (pgByTenant is not null)
+            {
+                pgByTenant.TryGetValue(t.Id, out var tRollup);
+                qCount = tRollup?.Total ?? 0;
+                dCount = tRollup?.Denied ?? 0;
+                eCount = tRollup?.Errors ?? 0;
+                avgLatency = tRollup?.AvgMs ?? 0;
+                p95Latency = tRollup?.P95Ms ?? 0;
+                lastActivity = tRollup?.LastActivity;
+            }
+            else
+            {
+                var tSamples = execByTenant!.GetValueOrDefault(t.Id) ?? [];
+                qCount = tSamples.Count;
+                dCount = tSamples.Count(x => IsDenied(x.Outcome));
+                eCount = tSamples.Count(x => IsError(x.Outcome));
+                avgLatency = qCount > 0 ? (long)Math.Round(tSamples.Average(x => x.DurationMs)) : 0;
+                p95Latency = ComputeP95(tSamples.Where(x => x.DurationMs > 0).Select(x => x.DurationMs).ToList());
+                lastActivity = tSamples.Count > 0 ? tSamples.Max(x => x.Timestamp) : null;
+            }
             var denialRate = qCount > 0 ? Math.Round(dCount * 100.0 / qCount, 1) : 0;
-            var avgLatency = qCount > 0 ? (long)Math.Round(tSamples.Average(x => x.DurationMs)) : 0;
-            var p95Latency = ComputeP95(tSamples.Where(x => x.DurationMs > 0).Select(x => x.DurationMs).ToList());
             var memberCount = memberships.GetValueOrDefault(t.Id, 0);
             var pendingApprovals = pendingAccessByTenant.GetValueOrDefault(t.Id, 0) + pendingScriptsByTenant.GetValueOrDefault(t.Id, 0);
             var errs24 = errorsByTenant.GetValueOrDefault(t.Id, 0);
-            DateTimeOffset? lastActivity = tSamples.Count > 0 ? tSamples.Max(x => x.Timestamp) : null;
 
             workspaceRows.Add(new WorkspaceInsightRow(
                 t.Id,
@@ -818,7 +905,7 @@ public sealed class InsightsService(
             maintenanceMode,
             domainAllowlist,
             platformAuditCount,
-            errorLogs24h.Count,
+            totalErrors24h,
             execSummary,
             dailyTrend,
             engineBreakdown,
@@ -876,7 +963,7 @@ public sealed class InsightsService(
         return isSqlite ? rows.Where(r => r.Timestamp >= sinceOffset).ToList() : rows;
     }
 
-    private static async Task<List<string>> LoadAppLogLevels24hAsync(
+    private static async Task<(int Errors, int Warnings)> LoadAppLogCounts24hAsync(
         ApplicationDbContext db,
         Guid tenantId,
         DateTimeOffset since24h,
@@ -888,14 +975,23 @@ public sealed class InsightsService(
         var isSqlite = IsSqlite(db);
         if (!isSqlite)
         {
-            query = query.Where(l => l.Timestamp >= since24h);
+            var grouped = await query
+                .Where(l => l.Timestamp >= since24h && (l.Level == "Error" || l.Level == "Warning"))
+                .GroupBy(l => l.Level)
+                .Select(g => new { Level = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+
+            var errors = grouped.Where(g => g.Level == "Error").Sum(g => g.Count);
+            var warnings = grouped.Where(g => g.Level == "Warning").Sum(g => g.Count);
+            return (errors, warnings);
         }
 
         var rows = await query.Select(l => new { l.Level, l.Timestamp }).ToListAsync(ct);
-        return (isSqlite ? rows.Where(l => l.Timestamp >= since24h) : rows).Select(l => l.Level).ToList();
+        var filtered = rows.Where(l => l.Timestamp >= since24h).ToList();
+        return (filtered.Count(l => l.Level == "Error"), filtered.Count(l => l.Level == "Warning"));
     }
 
-    private static async Task<List<Guid>> LoadPlatformErrorTenantIds24hAsync(
+    private static async Task<(Dictionary<Guid, int> ByTenant, int Total)> LoadPlatformErrorCounts24hAsync(
         ApplicationDbContext db,
         DateTimeOffset since24h,
         CancellationToken ct)
@@ -906,11 +1002,390 @@ public sealed class InsightsService(
         var isSqlite = IsSqlite(db);
         if (!isSqlite)
         {
-            query = query.Where(l => l.Timestamp >= since24h);
+            var grouped = await query
+                .Where(l => l.Timestamp >= since24h)
+                .GroupBy(l => l.TenantId)
+                .Select(g => new { TenantId = g.Key, Count = g.Count() })
+                .ToListAsync(ct);
+
+            var dict = grouped.ToDictionary(x => x.TenantId, x => x.Count);
+            return (dict, grouped.Sum(x => x.Count));
         }
 
         var rows = await query.Select(l => new { l.TenantId, l.Timestamp }).ToListAsync(ct);
-        return (isSqlite ? rows.Where(l => l.Timestamp >= since24h) : rows).Select(l => l.TenantId).ToList();
+        var filtered = rows.Where(l => l.Timestamp >= since24h).ToList();
+        return (filtered.GroupBy(r => r.TenantId).ToDictionary(g => g.Key, g => g.Count()), filtered.Count);
+    }
+
+    private sealed record SqlExecSummaryRow(
+        int Total,
+        int Last24h,
+        int SuccessCount,
+        int DeniedCount,
+        int ErrorCount,
+        long AvgMs,
+        long P95Ms,
+        long TotalRows,
+        int MaskedCount,
+        int ExportCount,
+        int PlatformAuditCount);
+
+    private sealed record SqlDailyTrendRow(
+        DateTime Day,
+        int SuccessCount,
+        int DeniedCount,
+        int ErrorCount,
+        long AvgLatencyMs);
+
+    private sealed record SqlTopDatabaseRow(Guid DatabaseId, int QueryCount, int IssuesCount, long AvgMs);
+    private sealed record SqlDeniedRow(long Id, DateTimeOffset Timestamp, Guid? DatabaseId, string? DatabaseName, string? Details);
+    private sealed record SqlTopUserRow(string UserId, string? UserName, int Total, int Ok, int Denied, int Errors, long AvgMs, DateTimeOffset LastAt);
+    private sealed record SqlDbRollup(Guid DatabaseId, int Total, int Denied, int Errors, long P95Ms);
+    private sealed record SqlDenialHotspotRow(string Subject, string? Details, int Count);
+    private sealed record SqlTenantRollup(Guid TenantId, int Total, int Denied, int Errors, long AvgMs, long P95Ms, DateTimeOffset LastActivity);
+
+    private const string ExecFilterSql = "(LOWER(\"Category\") IN ('query', 'scriptexecution', 'execution') OR (LOWER(\"Category\") = 'export' AND LOWER(\"Action\") = 'execute'))";
+    private const string ErrorOutcomeSql = "LOWER(\"Outcome\") IN ('failed', 'error', 'timeout', 'auditfailure')";
+
+    private static List<DailyTrendPoint> FillDailyTrend(IReadOnlyList<SqlDailyTrendRow> rows, int days, DateTimeOffset now)
+    {
+        var startDay = DateOnly.FromDateTime(now.UtcDateTime.Date.AddDays(-(days - 1)));
+        var map = rows.ToDictionary(r => DateOnly.FromDateTime(r.Day));
+        var result = new List<DailyTrendPoint>(days);
+        for (var i = 0; i < days; i++)
+        {
+            var day = startDay.AddDays(i);
+            result.Add(map.TryGetValue(day, out var r)
+                ? new DailyTrendPoint(day, r.SuccessCount, r.DeniedCount, r.ErrorCount, r.AvgLatencyMs)
+                : new DailyTrendPoint(day, 0, 0, 0, 0));
+        }
+        return result;
+    }
+
+    private static ExecutionMetricsSummary ToMetricsSummary(SqlExecSummaryRow? row)
+    {
+        if (row is null || row.Total == 0)
+        {
+            return new ExecutionMetricsSummary(0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        }
+        return new ExecutionMetricsSummary(
+            row.Total,
+            row.Last24h,
+            row.SuccessCount,
+            row.DeniedCount,
+            row.ErrorCount,
+            Math.Round(row.SuccessCount * 100.0 / row.Total, 1),
+            Math.Round(row.DeniedCount * 100.0 / row.Total, 1),
+            row.AvgMs,
+            row.P95Ms,
+            row.TotalRows);
+    }
+
+    private static NpgsqlParameter Param(string name, NpgsqlDbType type, object? value) =>
+        new(name, type) { Value = value ?? DBNull.Value };
+
+    private static async Task<(
+        ExecutionMetricsSummary Summary,
+        List<DailyTrendPoint> Trend,
+        List<UserTopDatabaseRow> TopDatabases,
+        List<DeniedQueryHint> RecentDenials)> LoadUserAuditRollupPostgresAsync(
+        ApplicationDbContext db,
+        string userId,
+        DateTimeOffset sinceOffset,
+        int days,
+        DateTimeOffset now,
+        Dictionary<Guid, (Guid Id, string Name, string Environment, DatabaseEngine Engine)> dbNames,
+        CancellationToken ct)
+    {
+        var tenantFilter = db.CurrentTenantId;
+        var since24h = now.AddHours(-24);
+
+        var summaryRow = await db.Database.SqlQueryRaw<SqlExecSummaryRow>(
+            $@"SELECT COUNT(*) FILTER (WHERE {ExecFilterSql})::int AS ""Total"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND ""Timestamp"" >= @since24h)::int AS ""Last24h"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND LOWER(""Outcome"") = 'success')::int AS ""SuccessCount"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND LOWER(""Outcome"") = 'denied')::int AS ""DeniedCount"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND {ErrorOutcomeSql})::int AS ""ErrorCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0)) FILTER (WHERE {ExecFilterSql} AND COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""AvgMs"",
+                      COALESCE(CEIL(percentile_cont(0.95) WITHIN GROUP (ORDER BY ""DurationMs"") FILTER (WHERE {ExecFilterSql} AND COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""P95Ms"",
+                      COALESCE(SUM(GREATEST(0, COALESCE(""RowsReturned"", 0)) + GREATEST(0, COALESCE(""RowsAffected"", 0))) FILTER (WHERE {ExecFilterSql}), 0)::bigint AS ""TotalRows"",
+                      0::int AS ""MaskedCount"",
+                      0::int AS ""ExportCount"",
+                      0::int AS ""PlatformAuditCount""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND ""UserId"" = @userId
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("since24h", NpgsqlDbType.TimestampTz, since24h),
+            Param("userId", NpgsqlDbType.Text, userId),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).FirstOrDefaultAsync(ct);
+
+        var trendRows = await db.Database.SqlQueryRaw<SqlDailyTrendRow>(
+            $@"SELECT (""Timestamp"" AT TIME ZONE 'UTC')::date AS ""Day"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'success')::int AS ""SuccessCount"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied')::int AS ""DeniedCount"",
+                      COUNT(*) FILTER (WHERE {ErrorOutcomeSql})::int AS ""ErrorCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0)) FILTER (WHERE COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""AvgLatencyMs""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND ""UserId"" = @userId
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+               GROUP BY 1",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("userId", NpgsqlDbType.Text, userId),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var topDbRows = await db.Database.SqlQueryRaw<SqlTopDatabaseRow>(
+            $@"SELECT ""DatabaseId"" AS ""DatabaseId"",
+                      COUNT(*)::int AS ""QueryCount"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied' OR {ErrorOutcomeSql})::int AS ""IssuesCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0))), 0)::bigint AS ""AvgMs""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND ""UserId"" = @userId
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+                 AND ""DatabaseId"" IS NOT NULL
+               GROUP BY ""DatabaseId""",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("userId", NpgsqlDbType.Text, userId),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var topDatabases = topDbRows
+            .Where(r => dbNames.ContainsKey(r.DatabaseId))
+            .Select(r =>
+            {
+                var info = dbNames[r.DatabaseId];
+                return new UserTopDatabaseRow(info.Id, info.Name, info.Environment, info.Engine, r.QueryCount, r.IssuesCount, r.AvgMs);
+            })
+            .OrderByDescending(r => r.QueryCount)
+            .ThenBy(r => r.Name)
+            .Take(5)
+            .ToList();
+
+        var denialRows = await db.Database.SqlQueryRaw<SqlDeniedRow>(
+            $@"SELECT ""Id"", ""Timestamp"", ""DatabaseId"", ""DatabaseName"", ""Details""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND ""UserId"" = @userId
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+                 AND LOWER(""Outcome"") = 'denied'
+               ORDER BY ""Id"" DESC
+               LIMIT 5",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("userId", NpgsqlDbType.Text, userId),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var recentDenials = denialRows
+            .Select(s => new DeniedQueryHint(
+                s.Id,
+                s.Timestamp,
+                s.DatabaseId.HasValue && dbNames.TryGetValue(s.DatabaseId.Value, out var dInfo)
+                    ? dInfo.Name
+                    : (s.DatabaseName ?? "Database"),
+                TruncateReason(s.Details, 120)))
+            .ToList();
+
+        return (ToMetricsSummary(summaryRow), FillDailyTrend(trendRows, days, now), topDatabases, recentDenials);
+    }
+
+    private static async Task<(
+        ExecutionMetricsSummary Summary,
+        List<DailyTrendPoint> Trend,
+        int MaskedCount,
+        int ExportCount,
+        List<AdminUserActivityRow> TopUsers,
+        Dictionary<Guid, SqlDbRollup> ByDatabase,
+        List<AdminDenialHotspotRow> DenialHotspots)> LoadAdminAuditRollupPostgresAsync(
+        ApplicationDbContext db,
+        DateTimeOffset sinceOffset,
+        int days,
+        DateTimeOffset now,
+        Dictionary<string, string> userDisplayMap,
+        CancellationToken ct)
+    {
+        var tenantFilter = db.CurrentTenantId;
+        var since24h = now.AddHours(-24);
+
+        var summaryRow = await db.Database.SqlQueryRaw<SqlExecSummaryRow>(
+            $@"SELECT COUNT(*) FILTER (WHERE {ExecFilterSql})::int AS ""Total"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND ""Timestamp"" >= @since24h)::int AS ""Last24h"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND LOWER(""Outcome"") = 'success')::int AS ""SuccessCount"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND LOWER(""Outcome"") = 'denied')::int AS ""DeniedCount"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND {ErrorOutcomeSql})::int AS ""ErrorCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0)) FILTER (WHERE {ExecFilterSql} AND COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""AvgMs"",
+                      COALESCE(CEIL(percentile_cont(0.95) WITHIN GROUP (ORDER BY ""DurationMs"") FILTER (WHERE {ExecFilterSql} AND COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""P95Ms"",
+                      COALESCE(SUM(GREATEST(0, COALESCE(""RowsReturned"", 0)) + GREATEST(0, COALESCE(""RowsAffected"", 0))) FILTER (WHERE {ExecFilterSql}), 0)::bigint AS ""TotalRows"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND ""Details"" ILIKE '[Masked:%')::int AS ""MaskedCount"",
+                      COUNT(*) FILTER (WHERE LOWER(""Category"") = 'export' AND LOWER(""Outcome"") = 'success')::int AS ""ExportCount"",
+                      0::int AS ""PlatformAuditCount""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("since24h", NpgsqlDbType.TimestampTz, since24h),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).FirstOrDefaultAsync(ct);
+
+        var trendRows = await db.Database.SqlQueryRaw<SqlDailyTrendRow>(
+            $@"SELECT (""Timestamp"" AT TIME ZONE 'UTC')::date AS ""Day"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'success')::int AS ""SuccessCount"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied')::int AS ""DeniedCount"",
+                      COUNT(*) FILTER (WHERE {ErrorOutcomeSql})::int AS ""ErrorCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0)) FILTER (WHERE COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""AvgLatencyMs""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+               GROUP BY 1",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var topUserRows = await db.Database.SqlQueryRaw<SqlTopUserRow>(
+            $@"SELECT ""UserId"" AS ""UserId"",
+                      MAX(NULLIF(""UserName"", '')) AS ""UserName"",
+                      COUNT(*)::int AS ""Total"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'success')::int AS ""Ok"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied')::int AS ""Denied"",
+                      COUNT(*) FILTER (WHERE {ErrorOutcomeSql})::int AS ""Errors"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0))), 0)::bigint AS ""AvgMs"",
+                      MAX(""Timestamp"") AS ""LastAt""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+                 AND ""UserId"" IS NOT NULL AND ""UserId"" <> ''
+               GROUP BY ""UserId""
+               ORDER BY COUNT(*) DESC
+               LIMIT 16",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var topUsers = topUserRows
+            .Select(u =>
+            {
+                var rate = u.Total > 0 ? Math.Round(u.Ok * 100.0 / u.Total, 1) : 0;
+                var display = userDisplayMap.TryGetValue(u.UserId, out var dName)
+                    ? dName
+                    : (!string.IsNullOrWhiteSpace(u.UserName) ? u.UserName! : u.UserId);
+                return new AdminUserActivityRow(u.UserId, display, u.Total, u.Ok, u.Denied, u.Errors, rate, u.AvgMs, u.LastAt);
+            })
+            .OrderByDescending(u => u.TotalQueries)
+            .ThenBy(u => u.UserDisplay)
+            .Take(8)
+            .ToList();
+
+        var dbRollups = await db.Database.SqlQueryRaw<SqlDbRollup>(
+            $@"SELECT ""DatabaseId"" AS ""DatabaseId"",
+                      COUNT(*)::int AS ""Total"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied')::int AS ""Denied"",
+                      COUNT(*) FILTER (WHERE {ErrorOutcomeSql})::int AS ""Errors"",
+                      COALESCE(CEIL(percentile_cont(0.95) WITHIN GROUP (ORDER BY ""DurationMs"") FILTER (WHERE COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""P95Ms""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+                 AND ""DatabaseId"" IS NOT NULL
+               GROUP BY ""DatabaseId""",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var denialRows = await db.Database.SqlQueryRaw<SqlDenialHotspotRow>(
+            $@"SELECT COALESCE(NULLIF(""UserName"", ''), ""UserId"", 'Unknown') AS ""Subject"",
+                      ""Details"" AS ""Details"",
+                      COUNT(*)::int AS ""Count""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND (@tenantId IS NULL OR ""TenantId"" = @tenantId)
+                 AND {ExecFilterSql}
+                 AND LOWER(""Outcome"") = 'denied'
+               GROUP BY 1, 2
+               ORDER BY COUNT(*) DESC
+               LIMIT 24",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("tenantId", NpgsqlDbType.Uuid, tenantFilter)).ToListAsync(ct);
+
+        var denialHotspots = denialRows
+            .GroupBy(r => new { r.Subject, Detail = TruncateReason(r.Details, 90) })
+            .Select(g => new AdminDenialHotspotRow(g.Key.Subject, g.Key.Detail, g.Sum(x => x.Count)))
+            .OrderByDescending(x => x.Count)
+            .Take(6)
+            .ToList();
+
+        return (
+            ToMetricsSummary(summaryRow),
+            FillDailyTrend(trendRows, days, now),
+            summaryRow?.MaskedCount ?? 0,
+            summaryRow?.ExportCount ?? 0,
+            topUsers,
+            dbRollups.ToDictionary(r => r.DatabaseId),
+            denialHotspots);
+    }
+
+    private static async Task<(
+        ExecutionMetricsSummary Summary,
+        List<DailyTrendPoint> Trend,
+        int PlatformAuditCount,
+        Dictionary<Guid, SqlTenantRollup> ByTenant)> LoadPlatformAuditRollupPostgresAsync(
+        ApplicationDbContext db,
+        DateTimeOffset sinceOffset,
+        int days,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var since24h = now.AddHours(-24);
+
+        var summaryRow = await db.Database.SqlQueryRaw<SqlExecSummaryRow>(
+            $@"SELECT COUNT(*) FILTER (WHERE {ExecFilterSql})::int AS ""Total"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND ""Timestamp"" >= @since24h)::int AS ""Last24h"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND LOWER(""Outcome"") = 'success')::int AS ""SuccessCount"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND LOWER(""Outcome"") = 'denied')::int AS ""DeniedCount"",
+                      COUNT(*) FILTER (WHERE {ExecFilterSql} AND {ErrorOutcomeSql})::int AS ""ErrorCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0)) FILTER (WHERE {ExecFilterSql} AND COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""AvgMs"",
+                      COALESCE(CEIL(percentile_cont(0.95) WITHIN GROUP (ORDER BY ""DurationMs"") FILTER (WHERE {ExecFilterSql} AND COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""P95Ms"",
+                      COALESCE(SUM(GREATEST(0, COALESCE(""RowsReturned"", 0)) + GREATEST(0, COALESCE(""RowsAffected"", 0))) FILTER (WHERE {ExecFilterSql}), 0)::bigint AS ""TotalRows"",
+                      0::int AS ""MaskedCount"",
+                      0::int AS ""ExportCount"",
+                      COUNT(*) FILTER (WHERE ""TenantId"" = @platformTenant OR ""Category"" = 'Platform')::int AS ""PlatformAuditCount""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset),
+            Param("since24h", NpgsqlDbType.TimestampTz, since24h),
+            Param("platformTenant", NpgsqlDbType.Uuid, WellKnownTenants.Platform)).FirstOrDefaultAsync(ct);
+
+        var trendRows = await db.Database.SqlQueryRaw<SqlDailyTrendRow>(
+            $@"SELECT (""Timestamp"" AT TIME ZONE 'UTC')::date AS ""Day"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'success')::int AS ""SuccessCount"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied')::int AS ""DeniedCount"",
+                      COUNT(*) FILTER (WHERE {ErrorOutcomeSql})::int AS ""ErrorCount"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0)) FILTER (WHERE COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""AvgLatencyMs""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND {ExecFilterSql}
+               GROUP BY 1",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset)).ToListAsync(ct);
+
+        var tenantRollups = await db.Database.SqlQueryRaw<SqlTenantRollup>(
+            $@"SELECT ""TenantId"" AS ""TenantId"",
+                      COUNT(*)::int AS ""Total"",
+                      COUNT(*) FILTER (WHERE LOWER(""Outcome"") = 'denied')::int AS ""Denied"",
+                      COUNT(*) FILTER (WHERE {ErrorOutcomeSql})::int AS ""Errors"",
+                      COALESCE(ROUND(AVG(COALESCE(""DurationMs"", 0))), 0)::bigint AS ""AvgMs"",
+                      COALESCE(CEIL(percentile_cont(0.95) WITHIN GROUP (ORDER BY ""DurationMs"") FILTER (WHERE COALESCE(""DurationMs"", 0) > 0)), 0)::bigint AS ""P95Ms"",
+                      MAX(""Timestamp"") AS ""LastActivity""
+               FROM ""AuditLogs""
+               WHERE ""Timestamp"" >= @since
+                 AND {ExecFilterSql}
+               GROUP BY ""TenantId""",
+            Param("since", NpgsqlDbType.TimestampTz, sinceOffset)).ToListAsync(ct);
+
+        return (
+            ToMetricsSummary(summaryRow),
+            FillDailyTrend(trendRows, days, now),
+            summaryRow?.PlatformAuditCount ?? 0,
+            tenantRollups.ToDictionary(r => r.TenantId));
     }
 
     private static bool IsExecutionRecord(string category, string action) =>

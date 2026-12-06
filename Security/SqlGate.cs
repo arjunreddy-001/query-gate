@@ -90,7 +90,7 @@ public sealed class GateAnalysis
 
 public sealed partial class SqlGate(IMemoryCache? cache = null)
 {
-    private readonly ConcurrentDictionary<string, GateAnalysis> _localCache = new();
+    private readonly MemoryCache _boundedCache = new(new MemoryCacheOptions { SizeLimit = 512 });
 
     private static readonly HashSet<string> HarmlessTypes = new(StringComparer.Ordinal)
     {
@@ -134,13 +134,9 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
         }
 
         var cacheKey = $"sqlgate:{engine}:{CryptoService.Sha256(sql)}";
-        if (cache != null && cache.TryGetValue(cacheKey, out GateAnalysis? cached) && cached != null)
+        if (_boundedCache.TryGetValue(cacheKey, out GateAnalysis? cached) && cached != null)
         {
             return cached.Clone();
-        }
-        if (cache == null && _localCache.TryGetValue(cacheKey, out var localCached))
-        {
-            return localCached.Clone();
         }
 
         var analysis = new GateAnalysis { Parsed = true };
@@ -154,21 +150,19 @@ public sealed partial class SqlGate(IMemoryCache? cache = null)
             result = AnalyzeStandardSql(sql, engine, analysis);
         }
 
-        if (cache != null)
+        _boundedCache.Set(cacheKey, result, new MemoryCacheEntryOptions
         {
-            cache.Set(cacheKey, result, TimeSpan.FromMinutes(30));
-        }
-        else if (_localCache.Count < 5000)
-        {
-            _localCache[cacheKey] = result;
-        }
+            Size = 1,
+            SlidingExpiration = TimeSpan.FromMinutes(10)
+        });
+        _ = cache;
 
         return result.Clone();
     }
 
     public void ClearCache()
     {
-        _localCache.Clear();
+        _boundedCache.Compact(1.0);
     }
 
     private GateAnalysis AnalyzeSqlServer(string sql, GateAnalysis analysis)

@@ -135,3 +135,25 @@ test("SQL keywords after table name are not treated as aliases", () => {
   const res = analyze(sql, sql.indexOf("LIMIT"), metadata);
   assert.ok(!res.suggestions.some(s => (s.detail || "").startsWith("LIMIT ")));
 });
+test("PostgreSQL engine keeps regular mixed-case identifiers unquoted and double-quotes special or reserved names", () => {
+  const pgMeta = [
+    { schema: "public", name: "AppLogs", type: "Table", columns: ["Id", "Level", "Message"] },
+    { schema: "public", name: "Order View", type: "View", columns: ["Order", "Status"] },
+  ];
+  const fromRes = analyze("SELECT * FROM ", 14, pgMeta, "PostgreSql");
+  assert.equal(fromRes.suggestions.find(s => s.label === "public.AppLogs").insertText, "public.AppLogs");
+  assert.equal(fromRes.suggestions.find(s => s.label === "public.Order View").insertText, 'public."Order View"');
+
+  const whereRes = analyze("SELECT * FROM public.AppLogs WHERE ", 35, pgMeta, "PostgreSql");
+  assert.equal(whereRes.suggestions.find(s => s.label === "Level").insertText, "Level");
+
+  const reservedRes = analyze('SELECT * FROM public."Order View" WHERE ', 41, pgMeta, "PostgreSql");
+  assert.equal(reservedRes.suggestions.find(s => s.label === "Order").insertText, '"Order"');
+});
+test("MySQL engine quotes special identifiers with backticks", () => {
+  const myMeta = [
+    { schema: "app", name: "Order View", type: "View", columns: ["Order Id", "status"] },
+  ];
+  const fromRes = analyze("SELECT * FROM ", 14, myMeta, "MySql");
+  assert.equal(fromRes.suggestions.find(s => s.label === "app.Order View").insertText, "app.`Order View`");
+});

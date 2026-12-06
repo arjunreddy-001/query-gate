@@ -14,6 +14,8 @@ public interface IDatabaseProvider
     Task<List<DbObjectInfo>> LoadMetadataAsync(string connectionString, CancellationToken ct = default);
     Task<ExecutionPlanDto?> ExplainPlanAsync(string connectionString, string sql, int timeoutSeconds, CancellationToken ct = default);
     (string Outcome, string ErrorMessage, int? ErrorLine) TranslateException(Exception ex, int timeoutSeconds);
+    (string Outcome, string ErrorMessage, int? ErrorLine) TranslateException(Exception ex, int timeoutSeconds, string? sqlText) =>
+        TranslateException(ex, timeoutSeconds);
     void RegisterMessageListener(DbConnection connection, Action<string> onMessage);
     string FormatParameterName(string cleanName) => "@" + cleanName;
 

@@ -4,7 +4,9 @@ window.dbam = (function () {
   let monacoPromise = null;
   let sqlCompletionPromise = null;
   let erDiagramPromise = null;
+  let tourAssetsPromise = null;
   let metadata = [];
+  let metadataEngine = "SqlServer";
   let providerRegistered = false;
   let sideResizeBound = false;
   let activeWorkspaceRef = null;
@@ -29,6 +31,47 @@ window.dbam = (function () {
     sqlCompletionPromise = loadScript(src).then(() => window.queryGateCompletion);
     return sqlCompletionPromise;
   }
+
+  function loadStylesheet(href) {
+    return new Promise((resolve) => {
+      if (document.querySelector('link[href="' + href + '"]')) {
+        resolve();
+        return;
+      }
+      const l = document.createElement("link");
+      l.rel = "stylesheet";
+      l.href = href;
+      l.onload = resolve;
+      l.onerror = resolve;
+      document.head.appendChild(l);
+    });
+  }
+
+  function loadTourAssets() {
+    if (window.dbamTour && !window.dbamTour._stub) return Promise.resolve(window.dbamTour);
+    if (tourAssetsPromise) return tourAssetsPromise;
+    const ds = document.body?.dataset || {};
+    const driverCss = ds.cssDriver || "/lib/driver/driver.css";
+    const driverJs = ds.jsDriver || "/lib/driver/driver.js.iife.js";
+    const tourJs = ds.jsTour || "/js/tour.js";
+    tourAssetsPromise = Promise.all([
+      loadStylesheet(driverCss),
+      loadScript(driverJs),
+    ])
+      .then(() => loadScript(tourJs))
+      .then(() => window.dbamTour);
+    return tourAssetsPromise;
+  }
+
+  window.dbamTour = {
+    _stub: true,
+    start: async function (steps, ref) {
+      const tour = await loadTourAssets();
+      if (tour && !tour._stub) return tour.start(steps, ref);
+      return false;
+    },
+    stop: function () {},
+  };
 
   function loadErDiagram() {
     if (window.dbamEr) return Promise.resolve(window.dbamEr);
@@ -158,6 +201,7 @@ window.dbam = (function () {
           model.getValue(),
           model.getOffsetAt(position),
           metadata,
+          metadataEngine,
         );
         if (result.replacement) {
           const start = model.getPositionAt(result.replacement.start);
@@ -216,6 +260,7 @@ window.dbam = (function () {
           model.getValue(),
           model.getOffsetAt(end),
           metadata,
+          metadataEngine,
         );
         const matches = result.suggestions.filter(
           (s) =>
@@ -227,13 +272,13 @@ window.dbam = (function () {
           const prefix = model
             .getLineContent(position.lineNumber)
             .slice(0, word.startColumn - 1);
-          const schema = /(?:\[([^\]]+)\]|([a-z_]\w*))\.\s*$/i.exec(prefix);
+          const schema = /(?:\[([^\]]+)\]|"([^"]+)"|`([^`]+)`|([a-z_]\w*))\.\s*$/i.exec(prefix);
+          const schemaName = schema ? (schema[1] || schema[2] || schema[3] || schema[4]) : null;
           const hits = metadata.filter(
             (o) =>
               o.name.toLowerCase() === word.word.toLowerCase() &&
-              (!schema ||
-                o.schema.toLowerCase() ===
-                  (schema[1] || schema[2]).toLowerCase()),
+              (!schemaName ||
+                o.schema.toLowerCase() === schemaName.toLowerCase()),
           );
           if (hits.length === 1)
             detail = hits[0].schema + "." + hits[0].name + " / " + hits[0].type;
@@ -742,29 +787,48 @@ window.dbam = (function () {
       if (tabId) tabFileHandles.delete(tabId);
     },
 
+    startTour: async function (steps, ref) {
+      return window.dbamTour.start(steps, ref);
+    },
+    stopTour: function () {
+      window.dbamTour.stop();
+    },
+
     startIdle: function (ref, warnMs, expireMs) {
       let warned = false,
-        last = Date.now();
+        last = Date.now(),
+        expired = false;
+      const checkIdle = () => {
+        if (expired) return;
+        const idle = Date.now() - last;
+        if (idle > expireMs) {
+          expired = true;
+          ref.invokeMethodAsync("OnIdleExpired").catch(() => {});
+        } else if (idle > warnMs && !warned) {
+          warned = true;
+          ref.invokeMethodAsync(
+            "OnIdleWarning",
+            Math.round((expireMs - idle) / 60000),
+          ).catch(() => {});
+        }
+      };
       const reset = () => {
-        last = Date.now();
+        const now = Date.now();
+        if (!warned && now - last < 5000) return;
+        last = now;
         if (warned) {
           warned = false;
-          ref.invokeMethodAsync("OnIdleReset");
+          ref.invokeMethodAsync("OnIdleReset").catch(() => {});
         }
       };
       ["mousemove", "keydown", "click", "scroll"].forEach((e) =>
         window.addEventListener(e, reset, { passive: true }),
       );
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) checkIdle();
+      });
       setInterval(() => {
-        const idle = Date.now() - last;
-        if (idle > expireMs) ref.invokeMethodAsync("OnIdleExpired");
-        else if (idle > warnMs && !warned) {
-          warned = true;
-          ref.invokeMethodAsync(
-            "OnIdleWarning",
-            Math.round((expireMs - idle) / 60000),
-          );
-        }
+        if (!document.hidden) checkIdle();
       }, 15000);
     },
 
@@ -809,6 +873,7 @@ window.dbam = (function () {
       if (!el) return false;
       try {
         metadata = [];
+        metadataEngine = "SqlServer";
         const [monaco] = await Promise.all([loadMonaco(), loadSqlCompletion()]);
         registerProvider(monaco);
         el.innerHTML = "";
@@ -816,17 +881,17 @@ window.dbam = (function () {
           value: value || "",
           language: "sql",
           theme: this.getTheme() === "dark" ? "vs-dark" : "vs",
-          automaticLayout: true,
+          automaticLayout: false,
           minimap: { enabled: false },
           fontSize: preferences.fontSize,
           quickSuggestions: preferences.automaticSuggestions,
           suggestOnTriggerCharacters: preferences.automaticSuggestions,
           fontFamily: "'Cascadia Code', Consolas, monospace",
-          fontLigatures: true,
+          fontLigatures: false,
           scrollBeyondLastLine: false,
           padding: { top: 8 },
-          smoothScrolling: true,
-          renderLineHighlight: "all",
+          smoothScrolling: false,
+          renderLineHighlight: "line",
           tabSize: 4,
           fixedOverflowWidgets: true,
         });
@@ -855,6 +920,20 @@ window.dbam = (function () {
             ev.stopPropagation();
           }
         });
+        let resizeRaf = 0;
+        let resizeObserver = null;
+        if (typeof ResizeObserver !== "undefined") {
+          resizeObserver = new ResizeObserver(() => {
+            if (resizeRaf) cancelAnimationFrame(resizeRaf);
+            resizeRaf = requestAnimationFrame(() => {
+              resizeRaf = 0;
+              if (editors[id] && editors[id].editor === editor) {
+                editor.layout();
+              }
+            });
+          });
+          resizeObserver.observe(el);
+        }
         const entry = {
           kind: "monaco",
           editor,
@@ -862,6 +941,13 @@ window.dbam = (function () {
           diagnostics: preferences.liveDiagnostics,
           cursorTimer: null,
           changeTimer: null,
+          resizeObserver,
+          cancelResizeRaf: () => {
+            if (resizeRaf) {
+              cancelAnimationFrame(resizeRaf);
+              resizeRaf = 0;
+            }
+          },
         };
         editors[id] = entry;
         editor.onDidChangeModelContent(() => {
@@ -975,11 +1061,14 @@ window.dbam = (function () {
         clearTimeout(e.cursorTimer);
         clearTimeout(e.changeTimer);
         if (e.kind === "monaco") {
+          if (e.resizeObserver) e.resizeObserver.disconnect();
+          if (e.cancelResizeRaf) e.cancelResizeRaf();
           e.editor.dispose();
         }
       }
       delete editors[id];
       metadata = [];
+      metadataEngine = "SqlServer";
     },
     editorPreferences: function (id, preferences) {
       const e = editors[id];
@@ -1027,8 +1116,9 @@ window.dbam = (function () {
         if (e && e.kind === "monaco") e.editor.layout();
       }, 20);
     },
-    setMetadata: function (objects) {
+    setMetadata: function (objects, engine) {
       metadata = objects || [];
+      if (engine) metadataEngine = engine;
     },
     focusAndSelect: function (el) {
       if (!el) return;
@@ -1800,21 +1890,4 @@ window.dbam = (function () {
     init();
   }
   document.addEventListener("blazor:enhancedload", init);
-
-  // Auto-detect when docs content is rendered by client-side Blazor routing
-  try {
-    var observer = new MutationObserver(function () {
-      if (
-        document.querySelector(".docs-content") &&
-        !window._docsScrollHandler
-      ) {
-        init();
-      }
-    });
-    if (document.body) {
-      observer.observe(document.body, { childList: true, subtree: true });
-    }
-  } catch (e) {
-    // Ignore in unsupported environments
-  }
 })();

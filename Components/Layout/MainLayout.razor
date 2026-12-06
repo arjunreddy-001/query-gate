@@ -242,7 +242,7 @@
     private string? currentTenantSlug;
     private List<Tenant> userTenants = [];
     private int? idleMinutesLeft;
-    private Timer? timer;
+    private DateTimeOffset _lastUnreadRefresh = DateTimeOffset.UtcNow;
     private string? userId;
     private bool? accessOpen, logsOpen;
     private string userEmail = "";
@@ -259,7 +259,27 @@
     private void OnLocationChanged(object? sender, Microsoft.AspNetCore.Components.Routing.LocationChangedEventArgs e)
     {
         accessOpen = logsOpen = null;
+        if (userId is not null && DateTimeOffset.UtcNow - _lastUnreadRefresh >= TimeSpan.FromSeconds(30))
+        {
+            _lastUnreadRefresh = DateTimeOffset.UtcNow;
+            _ = RefreshUnreadAsync();
+        }
         _ = InvokeAsync(StateHasChanged);
+    }
+
+    private async Task RefreshUnreadAsync()
+    {
+        if (userId is null) return;
+        try
+        {
+            var count = await Notifications.UnreadCountAsync(userId);
+            if (count != unread)
+            {
+                unread = count;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch { }
     }
 
     private void CloseMobileNav() => mobileNavOpen = false;
@@ -361,21 +381,10 @@
         }
 
         unread = await Notifications.UnreadCountAsync(userId!);
+        _lastUnreadRefresh = DateTimeOffset.UtcNow;
         Notifications.UnreadChanged += OnUnreadChanged;
         ProfileEvents.Changed += OnProfileChanged;
         Nav.LocationChanged += OnLocationChanged;
-        if (RendererInfo.IsInteractive)
-        {
-            timer = new Timer(async _ =>
-            {
-                try
-                {
-                    var count = await Notifications.UnreadCountAsync(userId!);
-                    if (count != unread) { unread = count; await InvokeAsync(StateHasChanged); }
-                }
-                catch { }
-            }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
-        }
     }
 
     private void OnUnreadChanged(string changedUserId, int count)
@@ -435,7 +444,6 @@
 
     public void Dispose()
     {
-        timer?.Dispose();
         Notifications.UnreadChanged -= OnUnreadChanged;
         ProfileEvents.Changed -= OnProfileChanged;
         Nav.LocationChanged -= OnLocationChanged;

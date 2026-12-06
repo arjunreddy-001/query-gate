@@ -39,7 +39,12 @@ public sealed class UserStatusCache(IMemoryCache? cache = null) : IUserStatusCac
         {
             if (cache != null)
             {
-                cache.Set(key, (HasValue: true, Status: (CachedUserStatus?)null), TimeSpan.FromSeconds(30));
+                var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(30) }
+                    .RegisterPostEvictionCallback((_, _, _, state) =>
+                    {
+                        if (state is string id) _tracked.TryRemove(id, out _);
+                    }, userId);
+                cache.Set(key, (HasValue: true, Status: (CachedUserStatus?)null), opts);
                 _tracked.TryAdd(userId, 0);
             }
             return null;
@@ -55,7 +60,12 @@ public sealed class UserStatusCache(IMemoryCache? cache = null) : IUserStatusCac
 
         if (cache != null)
         {
-            cache.Set(key, (HasValue: true, Status: status), TimeSpan.FromMinutes(2));
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(2) }
+                .RegisterPostEvictionCallback((_, _, _, state) =>
+                {
+                    if (state is string id) _tracked.TryRemove(id, out _);
+                }, userId);
+            cache.Set(key, (HasValue: true, Status: status), opts);
             _tracked.TryAdd(userId, 0);
         }
 

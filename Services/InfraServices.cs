@@ -364,7 +364,14 @@ public sealed class MetadataService(
             if (enabled)
             {
                 var options = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(Math.Max(1, await settings.GetIntAsync("MetadataTtlMinutes"))) }
-                    .AddExpirationToken(new Microsoft.Extensions.Primitives.CancellationChangeToken(resetToken.Token));
+                    .AddExpirationToken(new Microsoft.Extensions.Primitives.CancellationChangeToken(resetToken.Token))
+                    .RegisterPostEvictionCallback((_, _, _, state) =>
+                    {
+                        if (state is Guid evictedId)
+                        {
+                            entries.TryRemove(evictedId, out _);
+                        }
+                    }, databaseId);
                 cache.Set(key, list, options);
                 entries[databaseId] = new MetadataCacheEntry(databaseId, list.Count, DateTimeOffset.UtcNow);
             }
@@ -635,20 +642,80 @@ public sealed class ClientInfoCircuitHandler(IHttpContextAccessor accessor, Clie
     }
 }
 
-public sealed class MaintenanceWorker(IServiceScopeFactory scopes, ILogger<MaintenanceWorker> logger) : BackgroundService
+public sealed class MaintenanceSignal
 {
+    private readonly System.Threading.Channels.Channel<bool> _channel =
+        System.Threading.Channels.Channel.CreateBounded<bool>(new System.Threading.Channels.BoundedChannelOptions(1)
+        {
+            FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite
+        });
+
+    public void TriggerAutoRun() => _channel.Writer.TryWrite(true);
+
+    public async Task<bool> WaitAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        delayCts.CancelAfter(timeout);
+        try
+        {
+            if (await _channel.Reader.WaitToReadAsync(delayCts.Token))
+            {
+                while (_channel.Reader.TryRead(out _)) { }
+                return true;
+            }
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+        return false;
+    }
+}
+
+public sealed class MaintenanceWorker(
+    IServiceScopeFactory scopes,
+    ILogger<MaintenanceWorker> logger,
+    MaintenanceSignal? signal = null) : BackgroundService
+{
+    private static readonly TimeSpan PeriodicMaintenanceInterval = TimeSpan.FromMinutes(60);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken);
+        try { await TickAsync(runMaintenance: true, runAutoScripts: true, stoppingToken); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogError(ex, "Maintenance tick failed"); }
+
         while (!stoppingToken.IsCancellationRequested)
         {
-            try { await TickAsync(stoppingToken); }
-            catch (Exception ex) { logger.LogError(ex, "Maintenance tick failed"); }
-            await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken);
+            var autoRunTriggered = false;
+            try
+            {
+                if (signal is not null)
+                {
+                    autoRunTriggered = await signal.WaitAsync(PeriodicMaintenanceInterval, stoppingToken);
+                }
+                else
+                {
+                    await Task.Delay(PeriodicMaintenanceInterval, stoppingToken);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+
+            try
+            {
+                await TickAsync(runMaintenance: !autoRunTriggered, runAutoScripts: true, stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Maintenance tick failed");
+            }
         }
     }
 
-    private async Task TickAsync(CancellationToken ct)
+    internal async Task TickAsync(bool runMaintenance, bool runAutoScripts, CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<ApplicationDbContext>>();
@@ -659,31 +726,82 @@ public sealed class MaintenanceWorker(IServiceScopeFactory scopes, ILogger<Maint
         var now = DateTimeOffset.UtcNow;
         await using var db = await factory.CreateDbContextAsync(ct);
 
-        var reminderWindow = now.AddHours(await settings.GetIntAsync("ExpiryReminderHours"));
-        var soon = await db.PermissionGrants.Where(g => g.UserId != null && g.EndsAt != null && g.EndsAt > now && g.EndsAt <= reminderWindow && g.ReminderSentAt == null).ToListAsync(ct);
-        foreach (var g in soon.GroupBy(g => g.UserId!))
+        if (runMaintenance)
         {
-            await notifications.NotifyAsync(g.Key, "Access expiring soon", $"{g.Count()} permission(s) expire by {g.Min(x => x.EndsAt):u}. Request an extension if needed.", "/access");
-            foreach (var grant in g) grant.ReminderSentAt = now;
+            var isRelational = db.Database.IsRelational();
+            var isSqlite = db.Database.ProviderName?.Contains("Sqlite", StringComparison.OrdinalIgnoreCase) == true;
+            var reminderWindow = now.AddHours(await settings.GetIntAsync("ExpiryReminderHours"));
+
+            if (isRelational && !isSqlite)
+            {
+                var soon = await db.PermissionGrants.AsNoTracking()
+                    .Where(g => g.UserId != null && g.EndsAt != null && g.EndsAt > now && g.EndsAt <= reminderWindow && g.ReminderSentAt == null)
+                    .Select(g => new { g.Id, UserId = g.UserId!, EndsAt = g.EndsAt!.Value })
+                    .ToListAsync(ct);
+
+                if (soon.Count > 0)
+                {
+                    foreach (var group in soon.GroupBy(g => g.UserId))
+                    {
+                        await notifications.NotifyAsync(group.Key, "Access expiring soon", $"{group.Count()} permission(s) expire by {group.Min(x => x.EndsAt):u}. Request an extension if needed.", "/access");
+                    }
+                    var soonIds = soon.Select(s => s.Id).ToList();
+                    await db.PermissionGrants.Where(g => soonIds.Contains(g.Id))
+                        .ExecuteUpdateAsync(s => s.SetProperty(g => g.ReminderSentAt, now), ct);
+                }
+
+                var purgedCount = await db.PermissionGrants
+                    .Where(g => g.EndsAt != null && g.EndsAt <= now.AddDays(-1))
+                    .ExecuteDeleteAsync(ct);
+                if (purgedCount > 0)
+                {
+                    await audit.TryWriteAsync(null, "System", "PurgeExpiredGrants", "Success", $"{purgedCount} grants removed");
+                }
+
+                await db.AccessRequests
+                    .Where(r => r.Status == RequestStatus.Pending && r.CreatedAt < now.AddDays(-14))
+                    .ExecuteUpdateAsync(s => s.SetProperty(r => r.Status, RequestStatus.Expired), ct);
+            }
+            else
+            {
+                var soon = await db.PermissionGrants
+                    .Where(g => g.UserId != null && g.EndsAt != null && g.ReminderSentAt == null)
+                    .ToListAsync(ct);
+                var dueSoon = soon.Where(g => g.EndsAt > now && g.EndsAt <= reminderWindow).ToList();
+                foreach (var group in dueSoon.GroupBy(g => g.UserId!))
+                {
+                    await notifications.NotifyAsync(group.Key, "Access expiring soon", $"{group.Count()} permission(s) expire by {group.Min(x => x.EndsAt):u}. Request an extension if needed.", "/access");
+                    foreach (var grant in group) grant.ReminderSentAt = now;
+                }
+
+                var expiredCandidates = await db.PermissionGrants.Where(g => g.EndsAt != null).ToListAsync(ct);
+                var expired = expiredCandidates.Where(g => g.EndsAt <= now.AddDays(-1)).ToList();
+                if (expired.Count > 0)
+                {
+                    db.PermissionGrants.RemoveRange(expired);
+                    await audit.TryWriteAsync(null, "System", "PurgeExpiredGrants", "Success", $"{expired.Count} grants removed");
+                }
+
+                var pending = await db.AccessRequests.Where(r => r.Status == RequestStatus.Pending).ToListAsync(ct);
+                foreach (var r in pending.Where(r => r.CreatedAt < now.AddDays(-14)))
+                {
+                    r.Status = RequestStatus.Expired;
+                }
+                await db.SaveChangesAsync(ct);
+            }
         }
 
-        var expired = await db.PermissionGrants.Where(g => g.EndsAt != null && g.EndsAt <= now.AddDays(-1)).ToListAsync(ct);
-        if (expired.Count > 0)
+        if (runAutoScripts)
         {
-            db.PermissionGrants.RemoveRange(expired);
-            await audit.TryWriteAsync(null, "System", "PurgeExpiredGrants", "Success", $"{expired.Count} grants removed");
-        }
-        await db.SaveChangesAsync(ct);
-
-        var stale = await db.AccessRequests.Where(r => r.Status == RequestStatus.Pending && r.CreatedAt < now.AddDays(-14)).ToListAsync(ct);
-        foreach (var r in stale) r.Status = RequestStatus.Expired;
-        await db.SaveChangesAsync(ct);
-
-        var due = await db.ScriptRequests.Where(r => r.Status == RequestStatus.Approved && r.AutoRun).Select(r => new { r.Id, r.RequesterId }).ToListAsync(ct);
-        foreach (var item in due)
-        {
-            var actor = new Actor(item.RequesterId, "System", null, "MaintenanceWorker");
-            await requests.RunApprovedScriptAsync(actor, item.Id, "System");
+            var due = await db.ScriptRequests.AsNoTracking()
+                .Where(r => r.Status == RequestStatus.Approved && r.AutoRun)
+                .Select(r => new { r.Id, r.RequesterId })
+                .ToListAsync(ct);
+            foreach (var item in due)
+            {
+                var actor = new Actor(item.RequesterId, "System", null, "MaintenanceWorker");
+                await requests.RunApprovedScriptAsync(actor, item.Id, "System");
+            }
         }
     }
 }

@@ -21,6 +21,10 @@
 
 <PageTitle>Query workspace · Query Gate</PageTitle>
 
+<HeadContent>
+    <link rel="stylesheet" href="/@Assets["css/workspace.css"]" />
+</HeadContent>
+
 @if (databases.Count == 0 && loaded)
 {
     <div class="card empty"><Icon Name="lock" /><h3>No databases available</h3><p>You haven't been granted access to any database yet.</p><a class="btn btn-primary" href="access">Request access</a></div>
@@ -1192,6 +1196,7 @@ else
     private List<ManagedDatabase> databases = [];
     private List<QueryTab> tabs = [];
     private string activeId = "";
+    private string? previousResultTabId;
     private QueryTab? Current => tabs.FirstOrDefault(t => t.Id == activeId);
     private bool loaded, running, dryRun, saving, initialized, maximized;
     private bool? sideOpen;
@@ -1300,6 +1305,18 @@ else
         tab.SortCol = sortCol;
         tab.SortAsc = sortAsc;
         tab.ShowRawPlanXml = showRawPlanXml;
+    }
+
+    private void PruneInactiveTabResults(string? keepPreviousId)
+    {
+        foreach (var t in tabs)
+        {
+            if (t.Id == activeId || t.Id == keepPreviousId) continue;
+            t.LastResult = null;
+            t.Confirm = null;
+            t.LastRunSql = null;
+            t.ActiveResult = -1;
+        }
     }
 
     private void LoadTabResultState(QueryTab? tab)
@@ -1584,11 +1601,13 @@ else
     {
         if (Current is null) return;
         var databaseId = Current.DatabaseId;
+        var currentDb = databases.FirstOrDefault(d => d.Id == databaseId);
+        var engineName = (currentDb?.Engine ?? DatabaseEngine.SqlServer).ToString();
         var request = ++metadataRequest;
         objects = [];
         expanded.Clear();
         expandVersion++;
-        await JS.InvokeVoidAsync("dbam.setMetadata", Array.Empty<AutocompleteObjectDto>());
+        await JS.InvokeVoidAsync("dbam.setMetadata", Array.Empty<AutocompleteObjectDto>(), engineName);
         metaLoading = true; metaError = null; StateHasChanged();
         try
         {
@@ -1597,7 +1616,7 @@ else
             objects = loadedObjects;
             _loadedMetadataDbId = databaseId;
             _hasLoadedMetadataForDb = true;
-            await JS.InvokeVoidAsync("dbam.setMetadata", objects.Select(o => new AutocompleteObjectDto(o.Schema, o.Name, o.Type, o.Columns)));
+            await JS.InvokeVoidAsync("dbam.setMetadata", objects.Select(o => new AutocompleteObjectDto(o.Schema, o.Name, o.Type, o.Columns)), engineName);
         }
         catch (Exception ex)
         {
@@ -1679,7 +1698,9 @@ else
         if (id == activeId) return;
         await SyncCurrent();
         SaveTabResultState(Current);
+        previousResultTabId = activeId;
         activeId = id;
+        PruneInactiveTabResults(previousResultTabId);
         LoadTabResultState(Current);
         await JS.InvokeVoidAsync("dbam.editorSet", "main", Current!.Sql);
         await OnDbChanged();
@@ -1694,8 +1715,10 @@ else
     {
         await SyncCurrent();
         SaveTabResultState(Current);
+        previousResultTabId = activeId;
         tabs.Add(new QueryTab { Name = "Query " + (tabs.Count + 1), DatabaseId = Current?.DatabaseId ?? databases[0].Id });
         activeId = tabs[^1].Id;
+        PruneInactiveTabResults(previousResultTabId);
         LoadTabResultState(Current);
         await JS.InvokeVoidAsync("dbam.editorSet", "main", "");
         await PersistAsync();
@@ -2902,13 +2925,26 @@ else
         showErModal = false;
         var currentDb = databases.FirstOrDefault(d => d.Id == Current?.DatabaseId);
         var engine = currentDb?.Engine ?? DatabaseEngine.SqlServer;
+        var (schema, table) = Security.ObjectScope.Parse(fullTableName);
+        var target = FormatQualifiedObject(engine, schema, table ?? fullTableName);
         string sql = engine switch
         {
-            DatabaseEngine.PostgreSql or DatabaseEngine.MySql or DatabaseEngine.MariaDb => $"SELECT * FROM {fullTableName} LIMIT 100;",
-            _ => $"SELECT TOP 100 * FROM {fullTableName};"
+            DatabaseEngine.PostgreSql or DatabaseEngine.MySql or DatabaseEngine.MariaDb => $"SELECT * FROM {target} LIMIT 100;",
+            _ => $"SELECT TOP 100 * FROM {target};"
         };
         await LoadSql(sql, fullTableName);
     }
+
+    private static string FormatQualifiedObject(DatabaseEngine engine, string? schema, string table) => engine switch
+    {
+        DatabaseEngine.PostgreSql => string.IsNullOrEmpty(schema)
+            ? $"\"{table.Replace("\"", "\"\"")}\""
+            : $"\"{schema.Replace("\"", "\"\"")}\".\"{table.Replace("\"", "\"\"")}\"",
+        DatabaseEngine.MySql or DatabaseEngine.MariaDb => string.IsNullOrEmpty(schema)
+            ? $"`{table.Replace("`", "``")}`"
+            : $"`{schema.Replace("`", "``")}`.`{table.Replace("`", "``")}`",
+        _ => string.IsNullOrEmpty(schema) ? $"[{table}]" : $"[{schema}].[{table}]"
+    };
 
     // Form Mode & Parameterized Execution
     private static readonly System.Text.RegularExpressions.Regex ParamTokenRegex = new(

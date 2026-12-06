@@ -452,7 +452,8 @@ public sealed class RequestService(
     NotificationService notifications,
     AuditService audit,
     ExecutionService execution,
-    PermissionService? permissions = null)
+    PermissionService? permissions = null,
+    MaintenanceSignal? maintenanceSignal = null)
 {
     public async Task<OpResult> SubmitAccessAsync(Actor actor, Guid databaseId, string[] perms, string justification, string? ticket, int hours, bool extension, string? targetScope = null)
     {
@@ -603,6 +604,10 @@ public sealed class RequestService(
         }
         db.RequestStatusHistory.Add(new RequestStatusHistory { RequestType = "Script", RequestId = id, Status = req.Status, ChangedBy = actor.UserName, Comment = comment });
         await db.SaveChangesAsync();
+        if (approve && req.AutoRun)
+        {
+            maintenanceSignal?.TriggerAutoRun();
+        }
         await audit.TryWriteAsync(actor, "Request", approve ? "ApproveScript" : "RejectScript", "Success", req.Title, req.DatabaseId, null, id);
         await notifications.NotifyAsync(req.RequesterId, approve ? "Script approved" : "Script rejected", comment ?? req.Title, "/scripts");
         return OpResult.Success();

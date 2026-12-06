@@ -27,6 +27,8 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_URLS: http://+:5176
       ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      DOTNET_GCServer: "${DOTNET_GC_SERVER:-0}"
+      DOTNET_GCConserveMemory: "${DOTNET_GC_CONSERVE_MEMORY:-9}"
       DB_PASSWORD: "${DB_PASSWORD:-QueryGateDefault!2026}"
       ConnectionStrings__DefaultConnection: "Host=querygate-postgres;Port=5432;Database=QueryGate;Username=querygate;Password=${DB_PASSWORD:-QueryGateDefault!2026}"
       Encryption__Key: "${ENCRYPTION_KEY:-}"

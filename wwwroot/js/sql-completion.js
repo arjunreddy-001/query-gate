@@ -11,7 +11,21 @@
   ).split(" "));
   const identifier = (t) => t && (t.kind === "word" || t.kind === "identifier");
   const name = (t) => (t?.value || "").toLowerCase();
-  const quote = (s) => /^(?:[a-z_][a-z0-9_@$#]*|[@#]{1,2}[a-z_][a-z0-9_@$#]*)$/i.test(s) && !reserved.has(s.toLowerCase()) ? s : "[" + s.replace(/]/g, "]]") + "]";
+  const quoteByEngine = (s, engine) => {
+    if (engine === "PostgreSql") {
+      return /^[a-z_][a-z0-9_$]*$/i.test(s) && !reserved.has(s.toLowerCase())
+        ? s
+        : '"' + s.replace(/"/g, '""') + '"';
+    }
+    if (engine === "MySql" || engine === "MariaDb") {
+      return /^[a-z_][a-z0-9_$]*$/i.test(s) && !reserved.has(s.toLowerCase())
+        ? s
+        : "`" + s.replace(/`/g, "``") + "`";
+    }
+    return /^(?:[a-z_][a-z0-9_@$#]*|[@#]{1,2}[a-z_][a-z0-9_@$#]*)$/i.test(s) && !reserved.has(s.toLowerCase())
+      ? s
+      : "[" + s.replace(/]/g, "]]") + "]";
+  };
 
   function tokenize(sql) {
     const tokens = [];
@@ -53,7 +67,8 @@
     return tokens;
   }
 
-  function analyze(sql, offset, metadata) {
+  function analyze(sql, offset, metadata, engine = "SqlServer") {
+    const quote = (s) => quoteByEngine(s, engine);
     const all = tokenize(sql);
     if (all.some(t => (t.kind === "comment" || t.kind === "string") &&
       t.start < offset && (offset < t.end || (offset === t.end && (t.unclosed || t.kind === "comment"))))) return { context: "none", suggestions: [] };

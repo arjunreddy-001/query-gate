@@ -763,7 +763,7 @@ else
     private bool open, active = true, testOk, showDisabled;
     private bool isAuthorized, canManage, ready, refreshingAll;
     private DateTimeOffset lastRefreshed = DateTimeOffset.UtcNow;
-    private Timer? timer;
+    private bool _subscribedToHealth;
 
     private ManagedDatabase? diagnosticDb;
     private HealthResult? diagnosticResult;
@@ -830,17 +830,17 @@ else
 
     protected override void OnAfterRender(bool firstRender)
     {
-        if (firstRender && RendererInfo.IsInteractive)
+        if (firstRender && RendererInfo.IsInteractive && !_subscribedToHealth)
         {
-            timer = new Timer(async _ =>
-            {
-                try
-                {
-                    await InvokeAsync(StateHasChanged);
-                }
-                catch { }
-            }, null, TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15));
+            _subscribedToHealth = true;
+            HealthMonitor.HealthChanged += OnHealthChanged;
         }
+    }
+
+    private void OnHealthChanged()
+    {
+        lastRefreshed = DateTimeOffset.UtcNow;
+        _ = InvokeAsync(StateHasChanged);
     }
 
     private async Task Load()
@@ -1145,6 +1145,10 @@ else
 
     public void Dispose()
     {
-        timer?.Dispose();
+        if (_subscribedToHealth)
+        {
+            HealthMonitor.HealthChanged -= OnHealthChanged;
+            _subscribedToHealth = false;
+        }
     }
 }

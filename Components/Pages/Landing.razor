@@ -1,7 +1,6 @@
 @page "/"
 @page "/home"
 @layout PublicLayout
-@rendermode InteractiveServer
 @using Microsoft.AspNetCore.Identity
 @inject UserManager<ApplicationUser> UserManager
 @inject NavigationManager Nav
@@ -62,178 +61,176 @@
                 </div>
                 <span class="sim-header-title">LIVE QUERY GATE SIMULATOR</span>
                 <div class="sim-engine-badges">
-                    <button type="button" class="sim-engine-btn @(heroEngine == "postgres" ? "active" : "")" @onclick='() => SetHeroEngine("postgres")'>PostgreSQL</button>
-                    <button type="button" class="sim-engine-btn @(heroEngine == "sqlserver" ? "active" : "")" @onclick='() => SetHeroEngine("sqlserver")'>SQL Server</button>
-                    <button type="button" class="sim-engine-btn @(heroEngine == "mysql" ? "active" : "")" @onclick='() => SetHeroEngine("mysql")'>MySQL</button>
+                    <button type="button" class="sim-engine-btn active" data-sim-engine="postgres">PostgreSQL</button>
+                    <button type="button" class="sim-engine-btn" data-sim-engine="sqlserver">SQL Server</button>
+                    <button type="button" class="sim-engine-btn" data-sim-engine="mysql">MySQL</button>
                 </div>
             </div>
 
             <!-- Scenario Selection Pills -->
             <div class="sim-scenarios">
-                <button type="button" class="sim-scenario-btn @(heroScenario == "select" ? "active" : "")" @onclick='() => SelectHeroScenario("select")'>
+                <button type="button" class="sim-scenario-btn active" data-sim-scenario="select">
                     <Icon Name="check" /> Permitted SELECT
                 </button>
-                <button type="button" class="sim-scenario-btn @(heroScenario == "masking" ? "active" : "")" @onclick='() => SelectHeroScenario("masking")'>
+                <button type="button" class="sim-scenario-btn" data-sim-scenario="masking">
                     <Icon Name="lock" /> Dynamic Masking
                 </button>
-                <button type="button" class="sim-scenario-btn @(heroScenario == "blocked" ? "active" : "")" @onclick='() => SelectHeroScenario("blocked")'>
+                <button type="button" class="sim-scenario-btn" data-sim-scenario="blocked">
                     <Icon Name="alert" /> Blocked Dangerous DDL
                 </button>
             </div>
 
             <!-- Code Editor Preview -->
             <div class="sim-code-area">
-                @foreach (var (lineNum, lineHtml) in GetFormattedHeroLines())
-                {
+                <div data-sim-code="select">
                     <div class="sim-code-line">
-                        <span class="sim-line-num">@lineNum.ToString("D2")</span>
-                        <span>@((MarkupString)lineHtml)</span>
+                        <span class="sim-line-num">01</span>
+                        <span><span class="sql-kw">SELECT</span> order_id, customer_name, total_usd</span>
                     </div>
-                }
+                    <div class="sim-code-line">
+                        <span class="sim-line-num">02</span>
+                        <span><span class="sql-kw">FROM</span> public.orders <span class="sql-kw">WHERE</span> status = <span class="sql-str">'shipped'</span>;</span>
+                    </div>
+                </div>
+                <div data-sim-code="masking" hidden>
+                    <div class="sim-code-line">
+                        <span class="sim-line-num">01</span>
+                        <span><span class="sql-kw">SELECT</span> customer_id, full_name, email, card_number</span>
+                    </div>
+                    <div class="sim-code-line">
+                        <span class="sim-line-num">02</span>
+                        <span><span class="sql-kw">FROM</span> public.customers;</span>
+                    </div>
+                </div>
+                <div data-sim-code="blocked" hidden>
+                    <div class="sim-code-line">
+                        <span class="sim-line-num">01</span>
+                        <span><span class="sql-comment">-- Destructive DDL intercepted before execution</span></span>
+                    </div>
+                    <div class="sim-code-line">
+                        <span class="sim-line-num">02</span>
+                        <span><span class="sql-kw">DROP TABLE</span> public.orders;</span>
+                    </div>
+                </div>
             </div>
 
             <!-- Simulator Toolbar -->
             <div class="sim-toolbar">
                 <div class="sim-toolbar-left">
-                    <button type="button" class="sim-run-btn" @onclick="RunHeroSimulation" disabled="@heroRunning">
-                        <Icon Name="play" /> @(heroRunning ? "Evaluating gate..." : "Run through gate")
+                    <button type="button" class="sim-run-btn" data-sim-run>
+                        <Icon Name="play" /> <span data-sim-run-label>Run through gate</span>
                     </button>
-                    @if (heroScenario == "masking")
-                    {
-                        <button type="button" class="sim-unmask-toggle @(heroUnmask ? "active" : "")" @onclick="ToggleHeroUnmask" title="Simulates UNMASK privilege">
-                            <Icon Name="@(heroUnmask ? "eye" : "eye-off")" />
-                            @(heroUnmask ? "UNMASK permission active" : "Masked view (default)")
-                        </button>
-                    }
+                    <button type="button" class="sim-unmask-toggle" data-sim-unmask-btn hidden title="Simulates UNMASK privilege">
+                        <span data-sim-eye="open" hidden><Icon Name="eye" /></span>
+                        <span data-sim-eye="closed"><Icon Name="eye-off" /></span>
+                        <span data-sim-unmask-label>Masked view (default)</span>
+                    </button>
                 </div>
                 <div style="color: var(--text-dim); font-size: 0.74rem;">
-                    Target: <strong>@GetHeroEngineDisplayName()</strong>
+                    Target: <strong data-sim-target>PostgreSQL 16</strong>
                 </div>
             </div>
 
             <!-- Live Gate Status Bar -->
             <div class="sim-status-bar">
                 <div class="sim-badge-row">
-                    @if (heroScenario == "blocked")
-                    {
-                        <span class="sim-status-badge sim-badge-block"><Icon Name="alert" /> GATE REJECTED</span>
-                        <span class="sim-status-badge sim-badge-audit"><Icon Name="shield" /> Fail-closed</span>
-                    }
-                    else
-                    {
-                        <span class="sim-status-badge sim-badge-pass"><Icon Name="check" /> GATE PASSED</span>
-                        @if (heroScenario == "masking" && !heroUnmask)
-                        {
-                            <span class="sim-status-badge sim-badge-mask"><Icon Name="lock" /> Masked in-flight</span>
-                        }
-                        <span class="sim-status-badge sim-badge-audit"><Icon Name="shield" /> Audit logged</span>
-                    }
+                    <span class="sim-status-badge sim-badge-block" data-sim-badge="blocked" hidden><Icon Name="alert" /> GATE REJECTED</span>
+                    <span class="sim-status-badge sim-badge-pass" data-sim-badge="pass"><Icon Name="check" /> GATE PASSED</span>
+                    <span class="sim-status-badge sim-badge-mask" data-sim-badge="mask" hidden><Icon Name="lock" /> Masked in-flight</span>
+                    <span class="sim-status-badge sim-badge-audit"><Icon Name="shield" /> Audit logged</span>
                 </div>
-                <span style="color: var(--text-faint); font-family: var(--mono); font-size: 0.72rem;">@heroElapsedMs ms</span>
+                <span data-sim-elapsed style="color: var(--text-faint); font-family: var(--mono); font-size: 0.72rem;">24 ms</span>
             </div>
 
             <!-- Output Inspection -->
             <div class="sim-output">
-                @if (heroScenario == "blocked")
-                {
-                    <div class="sim-alert-block">
-                        <Icon Name="alert" />
-                        <div>
-                            <strong>Execution blocked by AST security gate:</strong>
-                            <span>Statement type DROP TABLE is prohibited for role 'Developer'. The query was intercepted and rejected before touching the database.</span>
-                        </div>
+                <div class="sim-alert-block" data-sim-output="blocked" hidden>
+                    <Icon Name="alert" />
+                    <div>
+                        <strong>Execution blocked by AST security gate:</strong>
+                        <span>Statement type DROP TABLE is prohibited for role 'Developer'. The query was intercepted and rejected before touching the database.</span>
                     </div>
-                }
-                else if (heroScenario == "masking")
-                {
-                    <table class="sim-table">
-                        <thead>
-                            <tr>
-                                <th>ID</th>
-                                <th>Customer Name</th>
-                                <th>Email</th>
-                                <th>Credit Card</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @if (!heroUnmask)
-                            {
-                                <tr>
-                                    <td>401</td>
-                                    <td>Jane Doe</td>
-                                    <td><span class="mask-tag">j***@@acme.com</span></td>
-                                    <td><span class="mask-tag">•••• •••• •••• 4242</span></td>
-                                </tr>
-                                <tr>
-                                    <td>402</td>
-                                    <td>Alex Rivera</td>
-                                    <td><span class="mask-tag">a***@@global.org</span></td>
-                                    <td><span class="mask-tag">•••• •••• •••• 8812</span></td>
-                                </tr>
-                                <tr>
-                                    <td>403</td>
-                                    <td>Carlos Vance</td>
-                                    <td><span class="mask-tag">c***@@summit.io</span></td>
-                                    <td><span class="mask-tag">•••• •••• •••• 1904</span></td>
-                                </tr>
-                            }
-                            else
-                            {
-                                <tr>
-                                    <td>401</td>
-                                    <td>Jane Doe</td>
-                                    <td>jane.doe@@acme.com</td>
-                                    <td>4532 8901 2341 4242</td>
-                                </tr>
-                                <tr>
-                                    <td>402</td>
-                                    <td>Alex Rivera</td>
-                                    <td>alex.rivera@@global.org</td>
-                                    <td>5412 7500 3981 8812</td>
-                                </tr>
-                                <tr>
-                                    <td>403</td>
-                                    <td>Carlos Vance</td>
-                                    <td>carlos.vance@@summit.io</td>
-                                    <td>3782 8224 6310 1904</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                }
-                else
-                {
-                    <table class="sim-table">
-                        <thead>
-                            <tr>
-                                <th>Order ID</th>
-                                <th>Customer</th>
-                                <th>Total</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td>101</td>
-                                <td>Acme Logistics</td>
-                                <td>$1,420.00</td>
-                                <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
-                            </tr>
-                            <tr>
-                                <td>102</td>
-                                <td>Global Tech Corp</td>
-                                <td>$850.50</td>
-                                <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
-                            </tr>
-                            <tr>
-                                <td>103</td>
-                                <td>Summit Retail</td>
-                                <td>$3,110.00</td>
-                                <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
-                            </tr>
-                        </tbody>
-                    </table>
-                }
+                </div>
+                <table class="sim-table" data-sim-output="masking" hidden>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Customer Name</th>
+                            <th>Email</th>
+                            <th>Credit Card</th>
+                        </tr>
+                    </thead>
+                    <tbody data-sim-mask-body="masked">
+                        <tr>
+                            <td>401</td>
+                            <td>Jane Doe</td>
+                            <td><span class="mask-tag">j***@@acme.com</span></td>
+                            <td><span class="mask-tag">•••• •••• •••• 4242</span></td>
+                        </tr>
+                        <tr>
+                            <td>402</td>
+                            <td>Alex Rivera</td>
+                            <td><span class="mask-tag">a***@@global.org</span></td>
+                            <td><span class="mask-tag">•••• •••• •••• 8812</span></td>
+                        </tr>
+                        <tr>
+                            <td>403</td>
+                            <td>Carlos Vance</td>
+                            <td><span class="mask-tag">c***@@summit.io</span></td>
+                            <td><span class="mask-tag">•••• •••• •••• 1904</span></td>
+                        </tr>
+                    </tbody>
+                    <tbody data-sim-mask-body="unmasked" hidden>
+                        <tr>
+                            <td>401</td>
+                            <td>Jane Doe</td>
+                            <td>jane.doe@@acme.com</td>
+                            <td>4532 8901 2341 4242</td>
+                        </tr>
+                        <tr>
+                            <td>402</td>
+                            <td>Alex Rivera</td>
+                            <td>alex.rivera@@global.org</td>
+                            <td>5412 7500 3981 8812</td>
+                        </tr>
+                        <tr>
+                            <td>403</td>
+                            <td>Carlos Vance</td>
+                            <td>carlos.vance@@summit.io</td>
+                            <td>3782 8224 6310 1904</td>
+                        </tr>
+                    </tbody>
+                </table>
+                <table class="sim-table" data-sim-output="select">
+                    <thead>
+                        <tr>
+                            <th>Order ID</th>
+                            <th>Customer</th>
+                            <th>Total</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>101</td>
+                            <td>Acme Logistics</td>
+                            <td>$1,420.00</td>
+                            <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
+                        </tr>
+                        <tr>
+                            <td>102</td>
+                            <td>Global Tech Corp</td>
+                            <td>$850.50</td>
+                            <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
+                        </tr>
+                        <tr>
+                            <td>103</td>
+                            <td>Summit Retail</td>
+                            <td>$3,110.00</td>
+                            <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
             <div style="padding: 6px 14px 10px; font-size: 0.72rem; color: var(--text-faint); display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); background: var(--bg-sunken);">
                 <Icon Name="shield" />
@@ -366,7 +363,7 @@
                             <!-- Real Object Explorer Tree Items -->
                             <div style="display: flex; flex-direction: column; gap: 3px; margin-top: 4px;">
                                 <!-- Table: orders -->
-                                <div class="tree-item @(wsActiveTab == "orders" ? "active" : "")" style="padding: 4px 6px; font-size: 0.76rem;" @onclick='() => SelectWsTable("orders")'>
+                                <div class="tree-item active" data-ws-tab="orders" style="padding: 4px 6px; font-size: 0.76rem;">
                                     <span style="color: var(--text-faint); font-size: 10px;">▾</span>
                                     <Icon Name="table" />
                                     <span style="font-weight: 600;">public.orders</span>
@@ -381,7 +378,7 @@
                                 </div>
 
                                 <!-- Table: customers -->
-                                <div class="tree-item @(wsActiveTab == "customers" ? "active" : "")" style="padding: 4px 6px; font-size: 0.76rem; margin-top: 4px;" @onclick='() => SelectWsTable("customers")'>
+                                <div class="tree-item" data-ws-tab="customers" style="padding: 4px 6px; font-size: 0.76rem; margin-top: 4px;">
                                     <span style="color: var(--text-faint); font-size: 10px;">▾</span>
                                     <Icon Name="table" />
                                     <span style="font-weight: 600;">public.customers</span>
@@ -395,7 +392,7 @@
                                 </div>
 
                                 <!-- View: order_analytics -->
-                                <div class="tree-item @(wsActiveTab == "explain" ? "active" : "")" style="padding: 4px 6px; font-size: 0.76rem; margin-top: 4px;" @onclick='() => SelectWsTable("explain")'>
+                                <div class="tree-item" data-ws-tab="explain" style="padding: 4px 6px; font-size: 0.76rem; margin-top: 4px;">
                                     <span style="color: var(--text-faint); font-size: 10px;">▸</span>
                                     <Icon Name="eye" />
                                     <span style="font-weight: 600;">public.order_analytics</span>
@@ -418,10 +415,10 @@
                                         <span style="font-size: 10px; opacity: 0.7;">▾</span>
                                     </button>
 
-                                    <button type="button" class="btn btn-primary" title="Run (F5 or Ctrl+Enter)" @onclick="ExecuteWorkspaceQuery" disabled="@wsRunning">
-                                        <Icon Name="play" /> @(wsRunning ? "Executing..." : "Run (F5)")
+                                    <button type="button" class="btn btn-primary" data-ws-run title="Run (F5 or Ctrl+Enter)">
+                                        <Icon Name="play" /> <span data-ws-run-label>Run (F5)</span>
                                     </button>
-                                    <button type="button" class="btn btn-hover-expand" title="Explain query plan" @onclick='() => SetWsResultsTab("explain")'>
+                                    <button type="button" class="btn btn-hover-expand" data-ws-results-tab="explain" title="Explain query plan">
                                         <Icon Name="activity" /><span class="btn-lbl">Explain</span>
                                     </button>
                                     <button type="button" class="btn btn-hover-expand" title="Format (Shift+Alt+F)">
@@ -443,17 +440,17 @@
 
                             <!-- Compact Tab Bar -->
                             <div class="preview-ws-tabs">
-                                <div class="preview-ws-tab @(wsActiveTab == "orders" ? "active" : "")" @onclick='() => SwitchWsTab("orders")'>
+                                <div class="preview-ws-tab active" data-ws-tab="orders">
                                     <Icon Name="code" />
                                     <span class="preview-ws-tab-label">orders_report.sql</span>
                                     <span class="preview-ws-tab-close">×</span>
                                 </div>
-                                <div class="preview-ws-tab @(wsActiveTab == "customers" ? "active" : "")" @onclick='() => SwitchWsTab("customers")'>
+                                <div class="preview-ws-tab" data-ws-tab="customers">
                                     <Icon Name="code" />
                                     <span class="preview-ws-tab-label">customer_masking.sql</span>
                                     <span class="preview-ws-tab-close">×</span>
                                 </div>
-                                <div class="preview-ws-tab @(wsActiveTab == "explain" ? "active" : "")" @onclick='() => SwitchWsTab("explain")'>
+                                <div class="preview-ws-tab" data-ws-tab="explain">
                                     <Icon Name="code" />
                                     <span class="preview-ws-tab-label">explain_joins.sql</span>
                                     <span class="preview-ws-tab-close">×</span>
@@ -463,28 +460,25 @@
 
                             <!-- Editor Area -->
                             <div class="preview-code-editor">
-                                @if (wsActiveTab == "orders")
-                                {
+                                <div data-ws-code="orders">
                                     <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Role: Developer (Whitelisted: SELECT on public.orders)</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">SELECT</span> id, customer_name, order_date, status, total</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">3</span><span><span class="sql-kw">FROM</span> public.orders</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">4</span><span><span class="sql-kw">WHERE</span> status <span class="sql-kw">IN</span> (<span class="sql-str">'Delivered'</span>, <span class="sql-str">'Processing'</span>)</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">5</span><span><span class="sql-kw">ORDER BY</span> id <span class="sql-kw">DESC LIMIT</span> 4;</span></div>
-                                }
-                                else if (wsActiveTab == "customers")
-                                {
+                                </div>
+                                <div data-ws-code="customers" hidden>
                                     <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- In-flight Dynamic Data Masking enabled for PCI-DSS &amp; GDPR</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">SELECT</span> id, full_name, email, card_number, country</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">3</span><span><span class="sql-kw">FROM</span> public.customers</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">4</span><span><span class="sql-kw">ORDER BY</span> id <span class="sql-kw">ASC LIMIT</span> 4;</span></div>
-                                }
-                                else
-                                {
+                                </div>
+                                <div data-ws-code="explain" hidden>
                                     <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Estimated visual explain execution plan with cost bounds</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">EXPLAIN ANALYZE SELECT</span> o.id, c.full_name, o.total</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">3</span><span><span class="sql-kw">FROM</span> public.orders o</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">4</span><span><span class="sql-kw">JOIN</span> public.customers c <span class="sql-kw">ON</span> o.customer_id = c.id;</span></div>
-                                }
+                                </div>
                             </div>
 
                             <div class="ws-split" title="Resize splitter"></div>
@@ -493,140 +487,126 @@
                             <div class="preview-results-card">
                                 <div class="preview-results-header card-head" style="padding: 5px 12px;">
                                     <span class="badge ok">Success</span>
-                                    @if (wsActiveTab == "customers")
-                                    {
-                                        <span class="badge warn" title="Sensitive PII columns redacted (no UNMASK permission)"><Icon Name="lock" /> Masked (2 PII redacted)</span>
-                                    }
-                                    <span class="muted small">@wsElapsedMs ms · @GetResultRowCount() row(s) returned</span>
+                                    <span class="badge warn" data-ws-masked-badge hidden title="Sensitive PII columns redacted (no UNMASK permission)"><Icon Name="lock" /> Masked (2 PII redacted)</span>
+                                    <span class="muted small" data-ws-meta>38 ms · 4 row(s) returned</span>
                                     <div class="actions">
-                                        <button type="button" class="btn btn-sm @(wsResultsTab == "data" ? "btn-primary" : "")" @onclick='() => SetWsResultsTab("data")'>
+                                        <button type="button" class="btn btn-sm btn-primary" data-ws-results-tab="data">
                                             Result 1
                                         </button>
-                                        <button type="button" class="btn btn-sm @(wsResultsTab == "messages" ? "btn-primary" : "")" @onclick='() => SetWsResultsTab("messages")'>
+                                        <button type="button" class="btn btn-sm" data-ws-results-tab="messages">
                                             Messages
                                         </button>
-                                        <button type="button" class="btn btn-sm @(wsResultsTab == "explain" ? "btn-primary" : "")" @onclick='() => SetWsResultsTab("explain")'>
+                                        <button type="button" class="btn btn-sm" data-ws-results-tab="explain">
                                             <Icon Name="activity" /> Execution Plan
                                         </button>
-                                        <button type="button" class="btn btn-sm" @onclick="TriggerMockExport" title="Export results to CSV, Excel, or JSON">
-                                            <Icon Name="download" /> Export @(exportedNotice ? "(Exported!)" : "▾")
+                                        <button type="button" class="btn btn-sm" data-ws-export title="Export results to CSV, Excel, or JSON">
+                                            <Icon Name="download" /> <span data-ws-export-label>Export ▾</span>
                                         </button>
-                                        <button type="button" class="btn btn-sm @(wsResultsTab == "audit" ? "btn-primary" : "")" @onclick='() => SetWsResultsTab("audit")'>
+                                        <button type="button" class="btn btn-sm" data-ws-results-tab="audit">
                                             <Icon Name="shield" /> Audit Record
                                         </button>
                                     </div>
                                 </div>
 
                                 <div class="preview-results-body">
-                                    @if (wsResultsTab == "data")
-                                    {
-                                        @if (wsActiveTab == "orders")
-                                        {
-                                            <table class="sim-table">
-                                                <thead>
-                                                    <tr>
-                                                        <th>#</th>
-                                                        <th>id</th>
-                                                        <th>customer_name</th>
-                                                        <th>order_date</th>
-                                                        <th>status</th>
-                                                        <th>total</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">1</td>
-                                                        <td>ORD-9821</td>
-                                                        <td>Apex Logistics</td>
-                                                        <td>2026-11-17</td>
-                                                        <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
-                                                        <td>$4,820.00</td>
-                                                    </tr>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">2</td>
-                                                        <td>ORD-9820</td>
-                                                        <td>Vanguard Systems</td>
-                                                        <td>2026-11-17</td>
-                                                        <td><span style="color: var(--info-ink); font-weight: 700;">Processing</span></td>
-                                                        <td>$1,290.00</td>
-                                                    </tr>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">3</td>
-                                                        <td>ORD-9819</td>
-                                                        <td>Cascade Media</td>
-                                                        <td>2026-11-16</td>
-                                                        <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
-                                                        <td>$875.00</td>
-                                                    </tr>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">4</td>
-                                                        <td>ORD-9818</td>
-                                                        <td>Northwind Labs</td>
-                                                        <td>2026-11-16</td>
-                                                        <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
-                                                        <td>$2,450.00</td>
-                                                    </tr>
-                                                </tbody>
-                                            </table>
-                                        }
-                                        else if (wsActiveTab == "customers")
-                                        {
-                                            <table class="sim-table">
-                                                <thead>
-                                                    <tr>
-                                                        <th>#</th>
-                                                        <th>id</th>
-                                                        <th>full_name</th>
-                                                        <th>email</th>
-                                                        <th>card_number</th>
-                                                        <th>country</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">1</td>
-                                                        <td>CUST-104</td>
-                                                        <td>Sarah Connor</td>
-                                                        <td><span class="mask-tag">s***@@cyber.io</span></td>
-                                                        <td><span class="mask-tag">•••• •••• •••• 9012</span></td>
-                                                        <td>United States</td>
-                                                    </tr>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">2</td>
-                                                        <td>CUST-105</td>
-                                                        <td>Bruce Wayne</td>
-                                                        <td><span class="mask-tag">b***@@wayne.com</span></td>
-                                                        <td><span class="mask-tag">•••• •••• •••• 4410</span></td>
-                                                        <td>United States</td>
-                                                    </tr>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">3</td>
-                                                        <td>CUST-106</td>
-                                                        <td>Diana Prince</td>
-                                                        <td><span class="mask-tag">d***@@themyscira.gov</span></td>
-                                                        <td><span class="mask-tag">•••• •••• •••• 3180</span></td>
-                                                        <td>Greece</td>
-                                                    </tr>
-                                                    <tr>
-                                                        <td style="color: var(--text-faint);">4</td>
-                                                        <td>CUST-107</td>
-                                                        <td>Clark Kent</td>
-                                                        <td><span class="mask-tag">c***@@dailyplanet.net</span></td>
-                                                        <td><span class="mask-tag">•••• •••• •••• 7721</span></td>
-                                                        <td>United States</td>
-                                                    </tr>
-                                                </tbody>
-                                            </table>
-                                        }
-                                        else
-                                        {
-                                            <div style="font-size: 0.82rem; color: var(--text-dim); line-height: 1.6;">
-                                                Execution Plan ready. Click the <strong>Execution Plan</strong> button above to inspect hierarchical operator nodes and filter scans.
-                                            </div>
-                                        }
-                                    }
-                                    else if (wsResultsTab == "explain")
-                                    {
+                                    <div data-ws-results-pane="data">
+                                        <table class="sim-table" data-ws-data-table="orders">
+                                            <thead>
+                                                <tr>
+                                                    <th>#</th>
+                                                    <th>id</th>
+                                                    <th>customer_name</th>
+                                                    <th>order_date</th>
+                                                    <th>status</th>
+                                                    <th>total</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">1</td>
+                                                    <td>ORD-9821</td>
+                                                    <td>Apex Logistics</td>
+                                                    <td>2026-11-17</td>
+                                                    <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
+                                                    <td>$4,820.00</td>
+                                                </tr>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">2</td>
+                                                    <td>ORD-9820</td>
+                                                    <td>Vanguard Systems</td>
+                                                    <td>2026-11-17</td>
+                                                    <td><span style="color: var(--info-ink); font-weight: 700;">Processing</span></td>
+                                                    <td>$1,290.00</td>
+                                                </tr>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">3</td>
+                                                    <td>ORD-9819</td>
+                                                    <td>Cascade Media</td>
+                                                    <td>2026-11-16</td>
+                                                    <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
+                                                    <td>$875.00</td>
+                                                </tr>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">4</td>
+                                                    <td>ORD-9818</td>
+                                                    <td>Northwind Labs</td>
+                                                    <td>2026-11-16</td>
+                                                    <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
+                                                    <td>$2,450.00</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                        <table class="sim-table" data-ws-data-table="customers" hidden>
+                                            <thead>
+                                                <tr>
+                                                    <th>#</th>
+                                                    <th>id</th>
+                                                    <th>full_name</th>
+                                                    <th>email</th>
+                                                    <th>card_number</th>
+                                                    <th>country</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">1</td>
+                                                    <td>CUST-104</td>
+                                                    <td>Sarah Connor</td>
+                                                    <td><span class="mask-tag">s***@@cyber.io</span></td>
+                                                    <td><span class="mask-tag">•••• •••• •••• 9012</span></td>
+                                                    <td>United States</td>
+                                                </tr>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">2</td>
+                                                    <td>CUST-105</td>
+                                                    <td>Bruce Wayne</td>
+                                                    <td><span class="mask-tag">b***@@wayne.com</span></td>
+                                                    <td><span class="mask-tag">•••• •••• •••• 4410</span></td>
+                                                    <td>United States</td>
+                                                </tr>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">3</td>
+                                                    <td>CUST-106</td>
+                                                    <td>Diana Prince</td>
+                                                    <td><span class="mask-tag">d***@@themyscira.gov</span></td>
+                                                    <td><span class="mask-tag">•••• •••• •••• 3180</span></td>
+                                                    <td>Greece</td>
+                                                </tr>
+                                                <tr>
+                                                    <td style="color: var(--text-faint);">4</td>
+                                                    <td>CUST-107</td>
+                                                    <td>Clark Kent</td>
+                                                    <td><span class="mask-tag">c***@@dailyplanet.net</span></td>
+                                                    <td><span class="mask-tag">•••• •••• •••• 7721</span></td>
+                                                    <td>United States</td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                        <div data-ws-data-table="explain" hidden style="font-size: 0.82rem; color: var(--text-dim); line-height: 1.6;">
+                                            Execution Plan ready. Click the <strong>Execution Plan</strong> button above to inspect hierarchical operator nodes and filter scans.
+                                        </div>
+                                    </div>
+                                    <div data-ws-results-pane="explain" hidden>
                                         <div class="explain-tree">
                                             <div class="explain-node">
                                                 <div class="explain-node-left">
@@ -661,18 +641,16 @@
                                                 <span class="explain-cost">Rows: 150 (Index Cond: id &gt; 9800)</span>
                                             </div>
                                         </div>
-                                    }
-                                    else if (wsResultsTab == "messages")
-                                    {
+                                    </div>
+                                    <div data-ws-results-pane="messages" hidden>
                                         <div style="font-family: var(--mono); font-size: 0.78rem; color: var(--text-dim); line-height: 1.6;">
                                             <div>Query executed successfully on target: prod-postgres</div>
                                             <div>ScriptDom AST Check: Approved (SELECT Statement)</div>
                                             <div>Audit Log: Record committed to PostgreSQL storage before engine execution</div>
-                                            <div style="color: var(--ok); margin-top: 4px;">Rows returned: @GetResultRowCount() in @wsElapsedMs ms</div>
+                                            <div style="color: var(--ok); margin-top: 4px;" data-ws-msg-count>Rows returned: 4 in 38 ms</div>
                                         </div>
-                                    }
-                                    else
-                                    {
+                                    </div>
+                                    <div data-ws-results-pane="audit" hidden>
                                         <div style="font-family: var(--mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 6px;">
                                             <div style="display: flex; justify-content: space-between; padding: 5px 8px; background: var(--bg-sunken); border-radius: 4px; border: 1px solid var(--line);">
                                                 <span style="color: var(--text-dim);">Audit Log Identifier:</span>
@@ -691,7 +669,7 @@
                                                 <span style="color: var(--ok); font-weight: 700;">Fail-closed audit write confirmed before execution</span>
                                             </div>
                                         </div>
-                                    }
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -731,22 +709,22 @@
 
         <!-- 4 Step Interactive Stepper Navigation -->
         <div class="lifecycle-stepper" role="tablist" aria-label="Governance steps">
-            <div class="lifecycle-card @(activeStep == 1 ? "active" : "")" role="tab" tabindex="0" @onclick="() => SetStep(1)">
+            <div class="lifecycle-card active" data-lifecycle-step="1" role="tab" tabindex="0">
                 <span class="step-num">STEP 01</span>
                 <h3>Register database</h3>
                 <p>Connect SQL Server, PostgreSQL, MySQL or MariaDB with dedicated least-privilege credentials.</p>
             </div>
-            <div class="lifecycle-card @(activeStep == 2 ? "active" : "")" role="tab" tabindex="0" @onclick="() => SetStep(2)">
+            <div class="lifecycle-card" data-lifecycle-step="2" role="tab" tabindex="0">
                 <span class="step-num">STEP 02</span>
                 <h3>Grant access</h3>
                 <p>Assign granular role permissions, schema whitelists, and temporary time-window countdowns.</p>
             </div>
-            <div class="lifecycle-card @(activeStep == 3 ? "active" : "")" role="tab" tabindex="0" @onclick="() => SetStep(3)">
+            <div class="lifecycle-card" data-lifecycle-step="3" role="tab" tabindex="0">
                 <span class="step-num">STEP 03</span>
                 <h3>Run checked SQL</h3>
                 <p>ScriptDom AST parses queries in memory. Prohibited statements are rejected fail-closed.</p>
             </div>
-            <div class="lifecycle-card @(activeStep == 4 ? "active" : "")" role="tab" tabindex="0" @onclick="() => SetStep(4)">
+            <div class="lifecycle-card" data-lifecycle-step="4" role="tab" tabindex="0">
                 <span class="step-num">STEP 04</span>
                 <h3>Immutable audit trail</h3>
                 <p>Pre-execution audit writes guarantee every query is logged with actor, hash, and duration.</p>
@@ -755,8 +733,7 @@
 
         <!-- Interactive Lifecycle Demonstration Panel -->
         <div class="lifecycle-panel">
-            @if (activeStep == 1)
-            {
+            <div data-lifecycle-panel="1">
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
                     <div>
                         <span class="landing-kicker">STEP 01 IN ACTION</span>
@@ -789,9 +766,8 @@
                         </div>
                     </div>
                 </div>
-            }
-            else if (activeStep == 2)
-            {
+            </div>
+            <div data-lifecycle-panel="2" hidden>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
                     <div>
                         <span class="landing-kicker">STEP 02 IN ACTION</span>
@@ -837,9 +813,8 @@
                         </table>
                     </div>
                 </div>
-            }
-            else if (activeStep == 3)
-            {
+            </div>
+            <div data-lifecycle-panel="3" hidden>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
                     <div>
                         <span class="landing-kicker">STEP 03 IN ACTION</span>
@@ -872,9 +847,8 @@
                         </div>
                     </div>
                 </div>
-            }
-            else
-            {
+            </div>
+            <div data-lifecycle-panel="4" hidden>
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
                     <div>
                         <span class="landing-kicker">STEP 04 IN ACTION</span>
@@ -904,13 +878,13 @@
                         <div style="color: var(--text-faint); padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">SQL: DROP TABLE temp_audit_logs</div>
                     </div>
                 </div>
-            }
+            </div>
             <div class="lifecycle-mobile-controls">
-                <button type="button" class="btn btn-sm" @onclick="PrevStep" disabled="@(activeStep == 1)">
+                <button type="button" class="btn btn-sm" data-lifecycle-prev disabled>
                     <Icon Name="chevron" Style="transform: rotate(180deg);" /> Previous step
                 </button>
-                <span class="lifecycle-step-counter">Step @activeStep of 4</span>
-                <button type="button" class="btn btn-sm btn-primary" @onclick="NextStep" disabled="@(activeStep == 4)">
+                <span class="lifecycle-step-counter" data-lifecycle-counter>Step 1 of 4</span>
+                <button type="button" class="btn btn-sm btn-primary" data-lifecycle-next>
                     Next step <Icon Name="chevron" />
                 </button>
             </div>
@@ -928,22 +902,23 @@
         <div class="masking-lab" aria-label="Interactive Dynamic Data Masking Lab">
             <div class="masking-lab-header">
                 <div class="masking-presets">
-                    <button type="button" class="mask-preset-btn @(maskPreset == "pci" ? "active" : "")" @onclick='() => SetMaskPreset("pci")'>
+                    <button type="button" class="mask-preset-btn active" data-mask-preset="pci">
                         Credit Cards (PCI-DSS)
                     </button>
-                    <button type="button" class="mask-preset-btn @(maskPreset == "gdpr" ? "active" : "")" @onclick='() => SetMaskPreset("gdpr")'>
+                    <button type="button" class="mask-preset-btn" data-mask-preset="gdpr">
                         Emails &amp; Names (GDPR)
                     </button>
-                    <button type="button" class="mask-preset-btn @(maskPreset == "hipaa" ? "active" : "")" @onclick='() => SetMaskPreset("hipaa")'>
+                    <button type="button" class="mask-preset-btn" data-mask-preset="hipaa">
                         Medical &amp; SSN (HIPAA)
                     </button>
                 </div>
 
                 <div class="unmask-switch-container">
                     <span>Simulated Role:</span>
-                    <button type="button" class="unmask-switch-btn @(maskUnmaskActive ? "active" : "")" @onclick="ToggleMaskPlaygroundUnmask">
-                        <Icon Name="@(maskUnmaskActive ? "eye" : "eye-off")" />
-                        @(maskUnmaskActive ? "Role with UNMASK Privilege" : "Role with Default Redaction")
+                    <button type="button" class="unmask-switch-btn" data-mask-unmask>
+                        <span data-mask-eye="open" hidden><Icon Name="eye" /></span>
+                        <span data-mask-eye="closed"><Icon Name="eye-off" /></span>
+                        <span data-mask-unmask-label>Role with Default Redaction</span>
                     </button>
                 </div>
             </div>
@@ -959,106 +934,65 @@
                         <th>Query Gate In-Flight Output</th>
                     </tr>
                 </thead>
-                <tbody>
-                    @if (maskPreset == "pci")
-                    {
-                        <tr>
-                            <td><strong>Primary Account Number</strong></td>
-                            <td>PCI-DSS Requirement 3.4</td>
-                            <td style="font-family: var(--mono); color: var(--text-dim);">4532 8901 2341 4242</td>
-                            <td>
-                                @if (maskUnmaskActive)
-                                {
-                                    <span style="font-family: var(--mono); color: var(--text);">4532 8901 2341 4242</span>
-                                }
-                                else
-                                {
-                                    <span class="mask-tag">•••• •••• •••• 4242</span>
-                                }
-                            </td>
-                        </tr>
-                        <tr>
-                            <td><strong>Cardholder CVV / CVC</strong></td>
-                            <td>PCI-DSS Requirement 3.2</td>
-                            <td style="font-family: var(--mono); color: var(--text-dim);">849</td>
-                            <td>
-                                @if (maskUnmaskActive)
-                                {
-                                    <span style="font-family: var(--mono); color: var(--text);">849</span>
-                                }
-                                else
-                                {
-                                    <span class="mask-tag">••• (Redacted)</span>
-                                }
-                            </td>
-                        </tr>
-                    }
-                    else if (maskPreset == "gdpr")
-                    {
-                        <tr>
-                            <td><strong>Personal Email Address</strong></td>
-                            <td>GDPR Article 32 (Pseudonymisation)</td>
-                            <td style="font-family: var(--mono); color: var(--text-dim);">sarah.connor@@cyber.io</td>
-                            <td>
-                                @if (maskUnmaskActive)
-                                {
-                                    <span style="font-family: var(--mono); color: var(--text);">sarah.connor@@cyber.io</span>
-                                }
-                                else
-                                {
-                                    <span class="mask-tag">s•••••@@cyber.io</span>
-                                }
-                            </td>
-                        </tr>
-                        <tr>
-                            <td><strong>Direct Telephone Number</strong></td>
-                            <td>GDPR Right to Privacy</td>
-                            <td style="font-family: var(--mono); color: var(--text-dim);">+1 (415) 555-0199</td>
-                            <td>
-                                @if (maskUnmaskActive)
-                                {
-                                    <span style="font-family: var(--mono); color: var(--text);">+1 (415) 555-0199</span>
-                                }
-                                else
-                                {
-                                    <span class="mask-tag">+1 (•••) •••-0199</span>
-                                }
-                            </td>
-                        </tr>
-                    }
-                    else
-                    {
-                        <tr>
-                            <td><strong>Social Security Number</strong></td>
-                            <td>HIPAA Privacy Rule 45 CFR 164.514</td>
-                            <td style="font-family: var(--mono); color: var(--text-dim);">987-65-4321</td>
-                            <td>
-                                @if (maskUnmaskActive)
-                                {
-                                    <span style="font-family: var(--mono); color: var(--text);">987-65-4321</span>
-                                }
-                                else
-                                {
-                                    <span class="mask-tag">•••-••-4321</span>
-                                }
-                            </td>
-                        </tr>
-                        <tr>
-                            <td><strong>Medical Record Number</strong></td>
-                            <td>HIPAA Safe Harbor De-identification</td>
-                            <td style="font-family: var(--mono); color: var(--text-dim);">MRN-849204-X</td>
-                            <td>
-                                @if (maskUnmaskActive)
-                                {
-                                    <span style="font-family: var(--mono); color: var(--text);">MRN-849204-X</span>
-                                }
-                                else
-                                {
-                                    <span class="mask-tag">MRN-••••••-X</span>
-                                }
-                            </td>
-                        </tr>
-                    }
+                <tbody data-mask-body="pci">
+                    <tr>
+                        <td><strong>Primary Account Number</strong></td>
+                        <td>PCI-DSS Requirement 3.4</td>
+                        <td style="font-family: var(--mono); color: var(--text-dim);">4532 8901 2341 4242</td>
+                        <td>
+                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">4532 8901 2341 4242</span>
+                            <span data-mask-val="masked" class="mask-tag">•••• •••• •••• 4242</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td><strong>Cardholder CVV / CVC</strong></td>
+                        <td>PCI-DSS Requirement 3.2</td>
+                        <td style="font-family: var(--mono); color: var(--text-dim);">849</td>
+                        <td>
+                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">849</span>
+                            <span data-mask-val="masked" class="mask-tag">••• (Redacted)</span>
+                        </td>
+                    </tr>
+                </tbody>
+                <tbody data-mask-body="gdpr" hidden>
+                    <tr>
+                        <td><strong>Personal Email Address</strong></td>
+                        <td>GDPR Article 32 (Pseudonymisation)</td>
+                        <td style="font-family: var(--mono); color: var(--text-dim);">sarah.connor@@cyber.io</td>
+                        <td>
+                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">sarah.connor@@cyber.io</span>
+                            <span data-mask-val="masked" class="mask-tag">s•••••@@cyber.io</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td><strong>Direct Telephone Number</strong></td>
+                        <td>GDPR Right to Privacy</td>
+                        <td style="font-family: var(--mono); color: var(--text-dim);">+1 (415) 555-0199</td>
+                        <td>
+                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">+1 (415) 555-0199</span>
+                            <span data-mask-val="masked" class="mask-tag">+1 (•••) •••-0199</span>
+                        </td>
+                    </tr>
+                </tbody>
+                <tbody data-mask-body="hipaa" hidden>
+                    <tr>
+                        <td><strong>Social Security Number</strong></td>
+                        <td>HIPAA Privacy Rule 45 CFR 164.514</td>
+                        <td style="font-family: var(--mono); color: var(--text-dim);">987-65-4321</td>
+                        <td>
+                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">987-65-4321</span>
+                            <span data-mask-val="masked" class="mask-tag">•••-••-4321</span>
+                        </td>
+                    </tr>
+                    <tr>
+                        <td><strong>Medical Record Number</strong></td>
+                        <td>HIPAA Safe Harbor De-identification</td>
+                        <td style="font-family: var(--mono); color: var(--text-dim);">MRN-849204-X</td>
+                        <td>
+                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">MRN-849204-X</span>
+                            <span data-mask-val="masked" class="mask-tag">MRN-••••••-X</span>
+                        </td>
+                    </tr>
                 </tbody>
             </table>
             </div>
@@ -1074,28 +1008,28 @@
         </div>
 
         <div class="persona-tabs" role="tablist" aria-label="Team personas">
-            <div class="persona-tab-btn @(activePersona == "developers" ? "active" : "")" role="tab" tabindex="0" @onclick='() => SetPersona("developers")'>
+            <div class="persona-tab-btn active" data-persona-tab="developers" role="tab" tabindex="0">
                 <Icon Name="terminal" />
                 <div>
                     <strong>Developers</strong>
                     <div class="persona-desc">Fast, permitted querying</div>
                 </div>
             </div>
-            <div class="persona-tab-btn @(activePersona == "qa" ? "active" : "")" role="tab" tabindex="0" @onclick='() => SetPersona("qa")'>
+            <div class="persona-tab-btn" data-persona-tab="qa" role="tab" tabindex="0">
                 <Icon Name="check" />
                 <div>
                     <strong>QA &amp; Testers</strong>
                     <div class="persona-desc">Test data verification</div>
                 </div>
             </div>
-            <div class="persona-tab-btn @(activePersona == "admins" ? "active" : "")" role="tab" tabindex="0" @onclick='() => SetPersona("admins")'>
+            <div class="persona-tab-btn" data-persona-tab="admins" role="tab" tabindex="0">
                 <Icon Name="cog" />
                 <div>
                     <strong>Administrators</strong>
                     <div class="persona-desc">Least-privilege control</div>
                 </div>
             </div>
-            <div class="persona-tab-btn @(activePersona == "auditors" ? "active" : "")" role="tab" tabindex="0" @onclick='() => SetPersona("auditors")'>
+            <div class="persona-tab-btn" data-persona-tab="auditors" role="tab" tabindex="0">
                 <Icon Name="list" />
                 <div>
                     <strong>Auditors</strong>
@@ -1105,8 +1039,7 @@
         </div>
 
         <div class="persona-panel">
-            @if (activePersona == "developers")
-            {
+            <div data-persona-panel="developers">
                 <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
                     <div>
                         <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Frictionless SQL with Autocomplete and Visual Plans</h3>
@@ -1124,9 +1057,8 @@
                         <span>No database credentials stored in local environments or shared in Slack channels. Simply open the browser, select a database, and execute allowed queries.</span>
                     </div>
                 </div>
-            }
-            else if (activePersona == "qa")
-            {
+            </div>
+            <div data-persona-panel="qa" hidden>
                 <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
                     <div>
                         <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Inspect Test Records with Self-Service Access Requests</h3>
@@ -1144,9 +1076,8 @@
                         <span>Eliminates the risk of accidental destructive statements wiping test environments during automated and manual verification cycles.</span>
                     </div>
                 </div>
-            }
-            else if (activePersona == "admins")
-            {
+            </div>
+            <div data-persona-panel="admins" hidden>
                 <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
                     <div>
                         <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Centralized Connection Management &amp; Approvals</h3>
@@ -1164,9 +1095,8 @@
                         <span>Instantly revoke access across all systems with a single click, without having to change database passwords on live database servers.</span>
                     </div>
                 </div>
-            }
-            else
-            {
+            </div>
+            <div data-persona-panel="auditors" hidden>
                 <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
                     <div>
                         <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Zero-Trust Audit Logs &amp; SOC 2 Compliance</h3>
@@ -1184,13 +1114,13 @@
                         <span>Pre-execution audit logging ensures no statement can touch the database without first writing a permanent audit record into PostgreSQL storage.</span>
                     </div>
                 </div>
-            }
+            </div>
             <div class="persona-mobile-controls">
-                <button type="button" class="btn btn-sm" @onclick="PrevPersona" disabled="@(activePersona == "developers")">
+                <button type="button" class="btn btn-sm" data-persona-prev disabled>
                     <Icon Name="chevron" Style="transform: rotate(180deg);" /> Previous role
                 </button>
-                <span class="lifecycle-step-counter">Role @(Array.IndexOf(personaList, activePersona) + 1) of @personaList.Length</span>
-                <button type="button" class="btn btn-sm btn-primary" @onclick="NextPersona" disabled="@(activePersona == "auditors")">
+                <span class="lifecycle-step-counter" data-persona-counter>Role 1 of 4</span>
+                <button type="button" class="btn btn-sm btn-primary" data-persona-next>
                     Next role <Icon Name="chevron" />
                 </button>
             </div>
@@ -1396,32 +1326,10 @@
     </section>
 </div>
 
+<script src="/@Assets["js/landing.js"]" defer></script>
+
 @code {
     private bool hasUsers = true;
-
-    // --- Hero Simulator State ---
-    private string heroEngine = "postgres";
-    private string heroScenario = "select";
-    private bool heroRunning = false;
-    private bool heroUnmask = false;
-    private int heroElapsedMs = 24;
-
-    // --- Workspace Sandbox State ---
-    private string wsActiveTab = "orders";
-    private string wsResultsTab = "data";
-    private bool wsRunning = false;
-    private int wsElapsedMs = 38;
-    private bool exportedNotice = false;
-
-    // --- 4-Step Lifecycle State ---
-    private int activeStep = 1;
-
-    // --- Masking Lab State ---
-    private string maskPreset = "pci";
-    private bool maskUnmaskActive = false;
-
-    // --- Persona Showcase State ---
-    private string activePersona = "developers";
 
     protected override async Task OnInitializedAsync()
     {
@@ -1436,148 +1344,5 @@
 
         var user = (await AuthProvider.GetAuthenticationStateAsync()).User;
         Nav.NavigateTo(user.Identity?.IsAuthenticated == true ? "/dashboard" : hasUsers ? "/Account/Login" : "/Account/Setup");
-    }
-
-    // Hero Simulator Methods
-    private void SetHeroEngine(string engine)
-    {
-        heroEngine = engine;
-    }
-
-    private void SelectHeroScenario(string scenario)
-    {
-        heroScenario = scenario;
-        heroUnmask = false;
-        heroElapsedMs = scenario == "blocked" ? 2 : 24;
-    }
-
-    private async Task RunHeroSimulation()
-    {
-        heroRunning = true;
-        await Task.Delay(180);
-        heroRunning = false;
-        heroElapsedMs = heroScenario == "blocked" ? 2 : (heroScenario == "masking" ? 31 : 24);
-    }
-
-    private void ToggleHeroUnmask()
-    {
-        heroUnmask = !heroUnmask;
-    }
-
-    private string GetHeroEngineDisplayName() => heroEngine switch
-    {
-        "sqlserver" => "SQL Server 2022",
-        "mysql" => "MySQL 8.0",
-        "mariadb" => "MariaDB 11.2",
-        _ => "PostgreSQL 16"
-    };
-
-    private IEnumerable<(int, string)> GetFormattedHeroLines() => heroScenario switch
-    {
-        "blocked" => [
-            (1, "<span class='sql-comment'>-- Destructive DDL intercepted before execution</span>"),
-            (2, "<span class='sql-kw'>DROP TABLE</span> public.orders;")
-        ],
-        "masking" => [
-            (1, "<span class='sql-kw'>SELECT</span> customer_id, full_name, email, card_number"),
-            (2, "<span class='sql-kw'>FROM</span> public.customers;")
-        ],
-        _ => [
-            (1, "<span class='sql-kw'>SELECT</span> order_id, customer_name, total_usd"),
-            (2, "<span class='sql-kw'>FROM</span> public.orders <span class='sql-kw'>WHERE</span> status = <span class='sql-str'>'shipped'</span>;")
-        ]
-    };
-
-    // Workspace Sandbox Methods
-    private void SwitchWsTab(string tab)
-    {
-        wsActiveTab = tab;
-        if (tab == "explain")
-        {
-            wsResultsTab = "explain";
-        }
-        else
-        {
-            wsResultsTab = "data";
-        }
-    }
-
-    private void SelectWsTable(string table)
-    {
-        SwitchWsTab(table);
-    }
-
-    private void SetWsResultsTab(string tab)
-    {
-        wsResultsTab = tab;
-    }
-
-    private async Task ExecuteWorkspaceQuery()
-    {
-        wsRunning = true;
-        await Task.Delay(150);
-        wsRunning = false;
-        wsElapsedMs = wsActiveTab == "explain" ? 54 : 38;
-    }
-
-    private async Task TriggerMockExport()
-    {
-        exportedNotice = true;
-        await Task.Delay(2000);
-        exportedNotice = false;
-    }
-
-    private int GetResultRowCount() => wsActiveTab switch
-    {
-        "customers" => 4,
-        "orders" => 4,
-        _ => 1
-    };
-
-    // Lifecycle Methods
-    private void SetStep(int step)
-    {
-        activeStep = step;
-    }
-
-    private void PrevStep()
-    {
-        if (activeStep > 1) activeStep--;
-    }
-
-    private void NextStep()
-    {
-        if (activeStep < 4) activeStep++;
-    }
-
-    // Masking Lab Methods
-    private void SetMaskPreset(string preset)
-    {
-        maskPreset = preset;
-    }
-
-    private void ToggleMaskPlaygroundUnmask()
-    {
-        maskUnmaskActive = !maskUnmaskActive;
-    }
-
-    // Persona Methods
-    private readonly string[] personaList = ["developers", "qa", "admins", "auditors"];
-
-    private void SetPersona(string persona)
-    {
-        activePersona = persona;
-    }
-
-    private void PrevPersona()
-    {
-        int idx = Array.IndexOf(personaList, activePersona);
-        if (idx > 0) activePersona = personaList[idx - 1];
-    }
-
-    private void NextPersona()
-    {
-        int idx = Array.IndexOf(personaList, activePersona);
-        if (idx >= 0 && idx < personaList.Length - 1) activePersona = personaList[idx + 1];
     }
 }

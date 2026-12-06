@@ -55,7 +55,9 @@ public sealed class TenantLookupCache(IMemoryCache? cache = null) : ITenantLooku
         var ttl = tenant is not null ? DefaultTtl : NegativeTtl;
         if (cache != null)
         {
-            cache.Set(key, (HasValue: true, Tenant: tenant), ttl);
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl }
+                .RegisterPostEvictionCallback((k, _, _, _) => _trackedKeys.TryRemove(k.ToString()!, out _));
+            cache.Set(key, (HasValue: true, Tenant: tenant), opts);
             _trackedKeys.TryAdd(key, 0);
         }
         else
@@ -94,7 +96,9 @@ public sealed class TenantLookupCache(IMemoryCache? cache = null) : ITenantLooku
         var ttl = tenant is not null ? DefaultTtl : NegativeTtl;
         if (cache != null)
         {
-            cache.Set(key, (HasValue: true, Tenant: tenant), ttl);
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl }
+                .RegisterPostEvictionCallback((k, _, _, _) => _trackedKeys.TryRemove(k.ToString()!, out _));
+            cache.Set(key, (HasValue: true, Tenant: tenant), opts);
             _trackedKeys.TryAdd(key, 0);
         }
         else
@@ -136,7 +140,9 @@ public sealed class TenantLookupCache(IMemoryCache? cache = null) : ITenantLooku
         const string key = "tenant:single_active";
         if (cache != null)
         {
-            cache.Set(key, (Resolved: true, IsSingle: isSingle, Tenant: tenant), DefaultTtl);
+            var opts = new MemoryCacheEntryOptions { AbsoluteExpirationRelativeToNow = DefaultTtl }
+                .RegisterPostEvictionCallback((k, _, _, _) => _trackedKeys.TryRemove(k.ToString()!, out _));
+            cache.Set(key, (Resolved: true, IsSingle: isSingle, Tenant: tenant), opts);
             _trackedKeys.TryAdd(key, 0);
         }
         else

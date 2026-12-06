@@ -324,4 +324,97 @@ public class PerformanceOptimizationTests : BunitContext
         Assert.Contains("AR", colorAvatar.Markup);
         Assert.Contains("avatar-preset-ocean", colorAvatar.Markup);
     }
+
+    [Fact]
+    public async Task MaintenanceSignal_WakesImmediatelyOnTrigger_AndReturnsFalseOnTimeout()
+    {
+        var signal = new MaintenanceSignal();
+
+        var timedOut = await signal.WaitAsync(TimeSpan.FromMilliseconds(20), CancellationToken.None);
+        Assert.False(timedOut);
+
+        signal.TriggerAutoRun();
+        var triggered = await signal.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.True(triggered);
+    }
+
+    [Fact]
+    public async Task HealthMonitorService_CalculateAuditStatsAsync_ComputesTotalsErrorRateAndP95()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options;
+        await using (var initDb = new ApplicationDbContext(options))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+        }
+
+        var factory = new TestDbContextFactory(options);
+        var dbId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            for (var i = 1; i <= 20; i++)
+            {
+                db.AuditLogs.Add(new AuditLog
+                {
+                    DatabaseId = dbId,
+                    Category = "Query",
+                    Action = "Execute",
+                    Outcome = i == 20 ? "Error" : "Success",
+                    DurationMs = i * 10,
+                    Timestamp = now.AddMinutes(-i)
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Encryption:Key"] = Convert.ToBase64String(new byte[32])
+        }).Build();
+        var crypto = new CryptoService(config);
+        var providers = new DatabaseProviderFactory();
+        var memCache = new MemoryCache(new MemoryCacheOptions());
+        var settings = new SettingsService(factory, memCache, new TenantContextAccessor());
+        var httpServices = new ServiceCollection();
+        httpServices.AddHttpClient();
+        var httpFactory = httpServices.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        var webhooks = new WebhookService(factory, httpFactory, Microsoft.Extensions.Logging.Abstractions.NullLogger<WebhookService>.Instance);
+        var notifications = new NotificationService(factory, config, settings, crypto, webhooks, Microsoft.Extensions.Logging.Abstractions.NullLogger<NotificationService>.Instance);
+
+        var monitor = new HealthMonitorService(
+            factory,
+            crypto,
+            providers,
+            notifications,
+            webhooks,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<HealthMonitorService>.Instance,
+            configuration: config);
+
+        var (total, errorRate, p95) = await monitor.CalculateAuditStatsAsync(dbId, CancellationToken.None);
+        Assert.Equal(20, total);
+        Assert.Equal(5.0, errorRate);
+        Assert.Equal(190, p95);
+    }
+
+    [Fact]
+    public void ClientAssetOptimization_LandingIsStaticSsr_AndGlobalLayoutSkipsTourAndPasskeyScripts()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var landingRazor = File.ReadAllText(Path.Combine(root, "Components", "Pages", "Landing.razor"));
+        Assert.DoesNotContain("@rendermode InteractiveServer", landingRazor);
+        Assert.Contains("js/landing.js", landingRazor);
+
+        var appRazor = File.ReadAllText(Path.Combine(root, "Components", "App.razor"));
+        Assert.DoesNotContain("driver.js.iife.js\"></script>", appRazor);
+        Assert.DoesNotContain("js/tour.js\"></script>", appRazor);
+        Assert.DoesNotContain("PasskeySubmit.razor.js", appRazor);
+
+        var appJs = File.ReadAllText(Path.Combine(root, "wwwroot", "js", "app.js"));
+        Assert.DoesNotContain("new MutationObserver", appJs);
+        Assert.Contains("automaticLayout: false", appJs);
+        Assert.Contains("OnChanged", appJs);
+    }
 }
