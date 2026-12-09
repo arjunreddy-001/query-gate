@@ -95,7 +95,7 @@ else
                         <span class="badge @EnvClass(cd.Environment)">@cd.Environment</span>
                         <span class="badge @DatabaseEngineInfo.GetBadgeClass(cd.Engine)">@DatabaseEngineInfo.GetDisplayName(cd.Engine)</span>
                         @if (!cd.IsActive) { <span class="badge bad">Disabled</span> }
-                        <span style="font-size:10px;margin-left:2px;opacity:0.7">▾</span>
+                        <Icon Name="chevron-down" Class="ws-caret-icon" />
                     </button>
                     @if (dbDropdownOpen)
                     {
@@ -154,12 +154,12 @@ else
             <div class="ws-bar-group">
                 @if (running)
                 {
-                    <button class="btn btn-sm btn-danger" @onclick="CancelRun"><Icon Name="stop" />Cancel</button>
+                    <button class="btn btn-sm btn-danger" @onclick="CancelRun"><Icon Name="stop" /><span>Cancel</span></button>
                 }
                 else
                 {
-                    <button class="btn btn-sm btn-primary" title="Run (F5 or Ctrl+Enter). Runs the selection if any." @onclick="Run"><Icon Name="play" />Run</button>
-                    <button class="btn btn-sm" title="Explain query plan" @onclick="ExplainPlan" disabled="@(Current is null)"><Icon Name="activity" />Explain</button>
+                    <button class="btn btn-sm btn-primary" title="Run (F5 or Ctrl+Enter). Runs the selection if any." @onclick="Run"><Icon Name="play" /><span>Run</span></button>
+                    <button class="btn btn-sm" title="Explain query plan" @onclick="ExplainPlan" disabled="@(Current is null)"><Icon Name="activity" /><span class="ws-btn-lbl">Explain</span></button>
                 }
             </div>
             <span class="ws-bar-sep" aria-hidden="true"></span>
@@ -174,8 +174,8 @@ else
                     <button type="button" class="icon-btn sm" title="Save to query library (Ctrl+S)" aria-label="Save to query library" @onclick="OpenSave"><Icon Name="save" /></button>
                 }
                 <div class="ws-dropdown-wrap">
-                    <button type="button" class="btn btn-sm @(fileMenuOpen ? "active" : "")" title="Open or export SQL files" aria-expanded="@(fileMenuOpen ? "true" : "false")" @onclick="ToggleFileMenu">
-                        <Icon Name="file" /><span>File</span><span class="ws-caret">▾</span>
+                    <button type="button" class="btn btn-sm ws-btn-compact @(fileMenuOpen ? "active" : "")" title="Open or export SQL files" aria-label="Open or export SQL files" aria-expanded="@(fileMenuOpen ? "true" : "false")" @onclick="ToggleFileMenu">
+                        <Icon Name="file" /><span class="ws-btn-lbl ws-btn-lbl-compact">File</span><Icon Name="chevron-down" Class="ws-caret-icon" />
                     </button>
                     @if (fileMenuOpen)
                     {
@@ -195,8 +195,8 @@ else
             </div>
             <span class="ws-bar-sep ws-hide-md" aria-hidden="true"></span>
             <div class="ws-bar-group ws-hide-md">
-                <button class="btn btn-sm @(showAiPrompt ? "btn-primary" : "")" title="AI Assistant (Ctrl+I)" @onclick="ToggleAiPrompt"><Icon Name="sparkles" />AI</button>
-                <button class="btn btn-sm @(formMode ? "btn-primary" : "")" title="Form Mode: auto-generate form for parameterized queries" @onclick="ToggleFormMode"><Icon Name="edit" />Form@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</button>
+                <button class="btn btn-sm @(showAiPrompt ? "btn-primary" : "")" title="AI Assistant (Ctrl+I)" @onclick="ToggleAiPrompt"><Icon Name="sparkles" /><span class="ws-btn-lbl">AI</span></button>
+                <button class="btn btn-sm @(formMode ? "btn-primary" : "")" title="Form Mode: auto-generate form for parameterized queries" @onclick="ToggleFormMode"><Icon Name="edit" /><span class="ws-btn-lbl">Form@(DetectedParameters.Count > 0 ? $" ({DetectedParameters.Count})" : "")</span></button>
             </div>
             <div class="ws-bar-right">
                 <button type="button"
@@ -205,11 +205,11 @@ else
                         aria-label="@(impactCheck ? "Disable impact check" : "Enable impact check")"
                         aria-pressed="@(impactCheck ? "true" : "false")"
                         @onclick="() => impactCheck = !impactCheck">
-                    <Icon Name="shield" /><span>Impact</span>
+                    <Icon Name="shield" /><span class="ws-chip-lbl">Impact</span>
                 </button>
                 <label class="chip-toggle chip-warn @(dryRun ? "active" : "")" title="Dry run: execute in transaction and roll back">
                     <input type="checkbox" class="visually-hidden" @bind="dryRun" />
-                    <span>Dry run</span>
+                    <Icon Name="rotate-ccw" /><span class="ws-chip-lbl">Dry run</span>
                 </label>
                 <div class="chip-input" title="@TimeoutTooltip">
                     <Icon Name="clock" />

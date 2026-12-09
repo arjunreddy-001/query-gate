@@ -405,36 +405,33 @@
                         <div class="preview-ws-main">
                             <!-- Action Toolbar -->
                             <div class="preview-ws-bar">
-                                <div class="preview-ws-bar-left">
-                                    <button type="button" class="icon-btn sm" style="padding: 2px 5px;" title="Toggle panel"><Icon Name="list" /></button>
-                                    <button type="button" class="preview-db-btn" title="Current Database">
-                                        <Icon Name="db" />
-                                        <span>prod-postgres</span>
-                                        <span class="badge env-prod" style="font-size: 0.65rem; padding: 1px 5px;">Production</span>
-                                        <span class="badge engine-postgres" style="font-size: 0.65rem; padding: 1px 5px;">PostgreSQL</span>
-                                        <span style="font-size: 10px; opacity: 0.7;">▾</span>
+                                <button type="button" class="icon-btn sm" title="Hide object explorer (Ctrl+\)" aria-label="Hide object explorer"><Icon Name="list" /></button>
+                                <button type="button" class="preview-db-btn" title="Switch database (prod-postgres)">
+                                    <Icon Name="db" />
+                                    <span class="preview-db-name">prod-postgres</span>
+                                    <span class="badge env-prod">Production</span>
+                                    <span class="badge engine-postgres">PostgreSQL</span>
+                                    <Icon Name="chevron-down" Class="ws-caret-icon" />
+                                </button>
+                                <div class="ws-bar-group">
+                                    <button type="button" class="btn btn-sm btn-primary" data-ws-run title="Run (F5 or Ctrl+Enter)">
+                                        <Icon Name="play" /><span data-ws-run-label>Run</span>
                                     </button>
-
-                                    <button type="button" class="btn btn-primary" data-ws-run title="Run (F5 or Ctrl+Enter)">
-                                        <Icon Name="play" /> <span data-ws-run-label>Run (F5)</span>
+                                    <button type="button" class="btn btn-sm ws-btn-compact-sm" data-ws-results-tab="explain" title="Explain query plan" aria-label="Explain query plan">
+                                        <Icon Name="activity" /><span class="ws-btn-lbl ws-btn-lbl-sm">Explain</span>
                                     </button>
-                                    <button type="button" class="btn btn-hover-expand" data-ws-results-tab="explain" title="Explain query plan">
-                                        <Icon Name="activity" /><span class="btn-lbl">Explain</span>
+                                </div>
+                                <span class="ws-bar-sep" aria-hidden="true"></span>
+                                <div class="ws-bar-group">
+                                    <button type="button" class="icon-btn sm" title="Format SQL (Shift+Alt+F)" aria-label="Format SQL">
+                                        <Icon Name="format" />
                                     </button>
-                                    <button type="button" class="btn btn-hover-expand" title="Format (Shift+Alt+F)">
-                                        <Icon Name="format" /><span class="btn-lbl">Format</span>
+                                    <button type="button" class="icon-btn sm" title="Save to query library (Ctrl+S)" aria-label="Save to query library">
+                                        <Icon Name="save" />
                                     </button>
-                                    <button type="button" class="btn btn-hover-expand" title="Save (Ctrl+S)">
-                                        <Icon Name="save" /><span class="btn-lbl">Save</span>
+                                    <button type="button" class="btn btn-sm ws-btn-compact" title="Open or export SQL files" aria-label="Open or export SQL files">
+                                        <Icon Name="file" /><span class="ws-btn-lbl ws-btn-lbl-compact">File</span><Icon Name="chevron-down" Class="ws-caret-icon" />
                                     </button>
-
-                                    <label class="chip-toggle chip-warn" style="font-size: 0.72rem; padding: 3px 8px; cursor: pointer;">
-                                        <span>Dry run</span>
-                                    </label>
-                                    <div class="chip-input" style="font-size: 0.72rem; padding: 2px 6px;">
-                                        <Icon Name="clock" />
-                                        <span>30s</span>
-                                    </div>
                                 </div>
                             </div>
 

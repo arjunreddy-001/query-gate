@@ -879,8 +879,72 @@
    Query Workspace UX & Responsive Enhancements
    ========================================================================== */
 .ws-bar {
+  --ws-ctrl-h: 28px;
+  container-type: inline-size;
+  container-name: ws-bar;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+}
+.ws-bar .icon-btn.sm,
+.ws-bar .btn.btn-sm,
+.ws-bar .db-selector-btn,
+.ws-bar .chip-toggle,
+.ws-bar .chip-input {
+  height: var(--ws-ctrl-h);
+  min-height: var(--ws-ctrl-h);
+  box-sizing: border-box;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.ws-bar .icon-btn.sm {
+  width: var(--ws-ctrl-h);
+  padding: 0;
+  flex-shrink: 0;
+}
+.ws-bar .btn.btn-sm {
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 0.78rem;
+}
+.ws-bar .btn.btn-sm.active {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-ink);
+}
+.ws-bar .db-selector-btn {
+  padding: 0 9px;
+  gap: 6px;
+  font-size: 0.8rem;
+}
+.ws-bar .chip-toggle {
+  padding: 0 9px;
+  gap: 5px;
+  border-radius: 9999px;
+  font-size: 0.78rem;
+}
+.ws-bar .chip-input {
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+.ws-bar .chip-input input {
+  height: calc(var(--ws-ctrl-h) - 6px);
+}
+.ws-bar svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: block !important;
+}
+.ws-bar svg.ws-caret-icon {
+  width: 12px;
+  height: 12px;
+  opacity: 0.7;
+  margin-left: 1px;
 }
 .ws-bar-group {
   display: inline-flex;
@@ -905,18 +969,21 @@
 .ws-bar-seg {
   display: inline-flex;
   align-items: center;
+  height: var(--ws-ctrl-h);
   border: 1px solid var(--line);
-  border-radius: var(--radius-sm, 6px);
+  border-radius: 7px;
   background: var(--bg-elev);
   overflow: hidden;
   flex-shrink: 0;
+  box-sizing: border-box;
 }
 .ws-bar-seg .icon-btn.sm {
   border: 0;
   border-radius: 0;
   border-right: 1px solid var(--line);
-  width: 28px;
-  height: 26px;
+  width: var(--ws-ctrl-h);
+  height: 100%;
+  min-height: 0;
 }
 .ws-bar-seg .icon-btn.sm:last-child {
   border-right: 0;
@@ -928,19 +995,6 @@
 .ws-dropdown-wrap {
   position: relative;
   display: inline-flex;
-  flex-shrink: 0;
-}
-.ws-caret {
-  font-size: 9px;
-  opacity: 0.7;
-  margin-left: 1px;
-}
-.ws-bar .chip-toggle {
-  gap: 4px;
-}
-.ws-bar .chip-toggle svg {
-  width: 12px;
-  height: 12px;
   flex-shrink: 0;
 }
 .ws-bar-overflow-backdrop {
@@ -1011,7 +1065,21 @@
   display: none;
 }
 
-@media (max-width: 1120px) {
+@container ws-bar (max-width: 1080px) {
+  .ws-btn-lbl-compact {
+    display: none;
+  }
+  .ws-bar .ws-btn-compact:not(:has(.ws-caret-icon)) {
+    width: var(--ws-ctrl-h);
+    padding: 0;
+  }
+  .ws-bar .ws-btn-compact:has(.ws-caret-icon) {
+    padding: 0 7px;
+    gap: 3px;
+  }
+}
+
+@container ws-bar (max-width: 880px) {
   .ws-hide-md {
     display: none !important;
   }
@@ -1023,12 +1091,26 @@
   }
 }
 
-@media (max-width: 900px) {
+@container ws-bar (max-width: 660px) {
   .ws-bar-right {
     margin-left: 0;
     width: 100%;
     justify-content: flex-start;
     flex-wrap: wrap;
+  }
+  .ws-bar .db-selector-btn .db-name {
+    max-width: 110px;
+  }
+}
+
+@container ws-bar (max-width: 440px) {
+  .ws-bar .db-selector-btn .badge {
+    display: none;
+  }
+  .ws-bar .chip-toggle {
+    padding: 0 7px;
+    gap: 4px;
+    font-size: 0.74rem;
   }
 }
 
@@ -1473,6 +1555,9 @@
 }
 
 @media (pointer: coarse) {
+  .ws-bar {
+    --ws-ctrl-h: 34px;
+  }
   .tree-item {
     min-height: 40px;
     padding: 8px 10px;

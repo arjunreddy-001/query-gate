@@ -155,7 +155,7 @@
         setTimeout(function () {
           wsRunning = false;
           wsRunBtn.disabled = false;
-          if (lbl) lbl.textContent = "Run (F5)";
+          if (lbl) lbl.textContent = "Run";
           syncWorkspace();
         }, 150);
       });

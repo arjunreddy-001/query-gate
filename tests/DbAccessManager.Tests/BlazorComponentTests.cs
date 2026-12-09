@@ -60,6 +60,7 @@ public class BlazorComponentTests : BunitContext
     [InlineData("layers")]
     [InlineData("zap")]
     [InlineData("hard-drive")]
+    [InlineData("rotate-ccw")]
     public void Icon_WorkspacePanelIcons_RenderSvgGeometry(string iconName)
     {
         var cut = Render<Icon>(parameters => parameters
@@ -548,6 +549,60 @@ public class BlazorComponentTests : BunitContext
         Assert.Contains("isSplitContainerReady", themeJs);
         Assert.Contains("ensureSplitResizeObserver", themeJs);
         Assert.Contains("if (!isSplitContainerReady(body, isHoriz))", themeJs);
+    }
+
+    [Fact]
+    public void PublicLayout_WithDocumentation_AlwaysRendersPublicCssLink()
+    {
+        this.AddAuthorization();
+        JSInterop.Mode = JSRuntimeMode.Loose;
+
+        var cut = Render<PublicLayout>(p => p.Add(
+            x => x.Body,
+            builder =>
+            {
+                builder.OpenComponent<Documentation>(0);
+                builder.CloseComponent();
+            }));
+
+        Assert.Contains("css/public.css", cut.Markup);
+        Assert.Contains("docs-page", cut.Markup);
+        Assert.DoesNotContain("<HeadContent>", cut.Markup);
+    }
+
+    [Fact]
+    public void QueryToolbar_And_LandingPreview_ShareConsistentIconsAndResponsiveStyles()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var queryRazor = File.ReadAllText(Path.Combine(repoRoot, "Components", "Pages", "Query.razor"));
+        var landingRazor = File.ReadAllText(Path.Combine(repoRoot, "Components", "Pages", "Landing.razor"));
+        var workspaceCss = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "css", "workspace.css"));
+        var publicCss = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "css", "public.css"));
+
+        var qStart = queryRazor.IndexOf("<div class=\"row-inline ws-bar\">", StringComparison.Ordinal);
+        var qEnd = queryRazor.IndexOf("<div class=\"ws-tabs\">", qStart, StringComparison.Ordinal);
+        var queryToolbar = queryRazor[qStart..qEnd];
+
+        var lStart = landingRazor.IndexOf("<div class=\"preview-ws-bar\">", StringComparison.Ordinal);
+        var lEnd = landingRazor.IndexOf("<div class=\"preview-ws-tabs\">", lStart, StringComparison.Ordinal);
+        var landingToolbar = landingRazor[lStart..lEnd];
+
+        Assert.Contains("Name=\"chevron-down\" Class=\"ws-caret-icon\"", queryToolbar);
+        Assert.Contains("Name=\"rotate-ccw\"", queryToolbar);
+        Assert.DoesNotContain("▾", queryToolbar);
+
+        Assert.Contains("Name=\"chevron-down\" Class=\"ws-caret-icon\"", landingToolbar);
+        Assert.DoesNotContain("btn-hover-expand", landingToolbar);
+        Assert.DoesNotContain("Dry run", landingToolbar);
+        Assert.DoesNotContain("Impact", landingToolbar);
+        Assert.DoesNotContain("ws-bar-seg", landingToolbar);
+        Assert.DoesNotContain("▾", landingToolbar);
+
+        Assert.Contains("container-name: ws-bar;", workspaceCss);
+        Assert.Contains("--ws-ctrl-h: 34px;", workspaceCss);
+        Assert.Contains("container-name: preview-ws-bar;", publicCss);
+        Assert.Contains("flex-wrap: nowrap;", publicCss);
+        Assert.Contains("--ws-ctrl-h: 34px;", publicCss);
     }
 
     private void RegisterLayoutServices(
