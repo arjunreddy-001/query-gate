@@ -60,6 +60,7 @@ Initial default grants added at registration (configurable under Permissions):
 | Review who can do what                 | Access matrix           | Pick a database, then **Export CSV**                                                                          |
 | Review workspace insights              | Insights                | Check query trends, P95 latency, PII masking counts, denial hotspots, and high-risk exposure (`/admin/insights`) |
 | Review cross-tenant analytics          | Platform insights       | SuperAdmin only: compare workspace activity, engine mix, quotas, and alerts (`/platform/insights`)            |
+| Push or schedule app updates           | Platform settings → Platform Updates | SuperAdmin only: check GitHub Releases and trigger immediate or scheduled upgrades with automatic maintenance mode (`/platform/settings?tab=updates`) |
 | Investigate activity                   | Audit log               | Filter by user, outcome or date, expand **SQL**, **Export CSV**                                               |
 | Trace a user error                     | Application logs        | Paste the correlation ID the user reports                                                                     |
 

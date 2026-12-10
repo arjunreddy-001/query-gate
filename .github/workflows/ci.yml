@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore dependencies
+        run: dotnet restore DbAccessManager.csproj
+
+      - name: Build application
+        run: dotnet build DbAccessManager.csproj --configuration Release --no-restore
+
+      - name: Run unit and integration tests
+        run: dotnet test tests/DbAccessManager.Tests/DbAccessManager.Tests.csproj --configuration Release --filter "FullyQualifiedName!~LiveContainerIntegrationTests"
+
+  validate-updater-and-installer:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate install script syntax
+        run: bash -n scripts/install.sh
+
+      - name: Validate production Compose syntax
+        run: docker compose -f deploy/compose.prod.yaml config --quiet
+
+      - name: Run updater sidecar unit tests
+        run: python3 -m unittest discover -s tests/updater -p "test_*.py" -v

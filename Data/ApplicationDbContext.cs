@@ -31,6 +31,7 @@ public class ApplicationDbContext(
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<SettingEntry> Settings => Set<SettingEntry>();
     public DbSet<EmailTemplate> EmailTemplates => Set<EmailTemplate>();
+    public DbSet<PlatformUpdateJob> PlatformUpdateJobs => Set<PlatformUpdateJob>();
     public DbSet<DatabaseEnvironment> DatabaseEnvironments => Set<DatabaseEnvironment>();
     public DbSet<EnvironmentDefaultGrant> EnvironmentDefaultGrants => Set<EnvironmentDefaultGrant>();
     public DbSet<DatabaseRoleScopeRule> DatabaseRoleScopeRules => Set<DatabaseRoleScopeRule>();
@@ -297,6 +298,24 @@ public class ApplicationDbContext(
             entity.Property(t => t.CtaUrlTemplate).HasMaxLength(300);
             entity.Property(t => t.FooterNote).HasMaxLength(500);
             entity.Property(t => t.UpdatedBy).HasMaxLength(256);
+        });
+
+        builder.Entity<PlatformUpdateJob>(entity =>
+        {
+            entity.HasKey(j => j.Id);
+            entity.Property(j => j.FromVersion).HasMaxLength(64).IsRequired();
+            entity.Property(j => j.TargetVersion).HasMaxLength(64).IsRequired();
+            entity.Property(j => j.ReleaseUrl).HasMaxLength(512);
+            entity.Property(j => j.Status).HasMaxLength(32).IsRequired();
+            entity.Property(j => j.TriggerMode).HasMaxLength(16).IsRequired();
+            entity.Property(j => j.ScheduledBannerMessage).HasMaxLength(500);
+            entity.Property(j => j.MaintenanceMessage).HasMaxLength(500);
+            entity.Property(j => j.PreviousMaintenanceMessage).HasMaxLength(500);
+            entity.Property(j => j.RequestedByUserId).HasMaxLength(450).IsRequired();
+            entity.Property(j => j.RequestedByEmail).HasMaxLength(256).IsRequired();
+            entity.Property(j => j.ErrorMessage).HasMaxLength(2000);
+            entity.HasIndex(j => new { j.Status, j.ScheduledForUtc });
+            entity.HasIndex(j => j.CreatedAt);
         });
     }
 }

@@ -11,7 +11,7 @@
             </a>
             <nav class="public-nav" aria-label="Main navigation">
                 <a class="public-doc-link" href="/documentation">Documentation</a>
-                <a class="public-github-link" href="https://github.com/arjunreddy-001/query-gate" aria-label="Query Gate on GitHub"><span class="public-github-text">GitHub</span><span class="public-github-icon"><Icon Name="github" /></span></a>
+                <a class="public-github-link" href="https://github.com/arjunreddy-001/query-gate" target="_blank" rel="noopener" aria-label="Query Gate on GitHub"><span class="public-github-text">GitHub</span><span class="public-github-icon"><Icon Name="github" /></span></a>
                 <button class="icon-btn" type="button" title="Toggle theme" aria-label="Toggle theme" data-theme-toggle>
                     <span class="theme-sun"><Icon Name="sun" /></span><span class="theme-moon"><Icon Name="moon" /></span>
                 </button>
@@ -26,10 +26,14 @@
         @Body
     </main>
     <footer class="public-footer">
-        <span>Query Gate: Governed access to SQL Server, PostgreSQL, MySQL and MariaDB.</span>
+        <div class="public-footer-brand">
+            <span class="public-footer-title">Query Gate</span>
+            <span class="public-footer-sub">Governed SQL access for SQL Server, PostgreSQL, MySQL and MariaDB.</span>
+        </div>
         <nav class="public-footer-nav" aria-label="Footer navigation">
             <a href="/documentation">Documentation</a>
-            <a href="https://github.com/arjunreddy-001/query-gate">GitHub</a>
+            <a href="https://github.com/arjunreddy-001/query-gate" target="_blank" rel="noopener">GitHub</a>
+            <a href="https://github.com/arjunreddy-001/query-gate/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
             <AuthorizeView>
                 <Authorized><a href="/dashboard">Dashboard</a></Authorized>
                 <NotAuthorized><a href="/Account/Login">Sign in</a></NotAuthorized>

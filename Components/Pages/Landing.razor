@@ -11,14 +11,15 @@
 <PageTitle>Query Gate · Governed SQL access</PageTitle>
 
 <div class="landing-wrap">
-    <!-- Hero Section with Interactive Gate Simulator -->
+    <!-- Centered Editorial Enterprise Hero -->
     <section class="landing-hero" aria-labelledby="hero-title">
         <div class="landing-copy">
             <span class="landing-eyebrow">
                 <Icon Name="shield" /> Enterprise governed SQL access
             </span>
-            <h1 id="hero-title">Give your team access.<br /><span>Keep the guardrails.</span></h1>
-            <p>Centralise database access, enforce strict AST query gates, mask sensitive PII on the fly, and guarantee a tamper-evident audit trail without sharing raw database credentials.</p>
+            <h1 id="hero-title">Give your team SQL access.<br /><span>Keep every guardrail.</span></h1>
+            <p class="landing-lead">Centralise database access, enforce fail-closed AST query gates, mask sensitive PII in flight, and record a tamper-evident audit trail without sharing raw credentials.</p>
+
             <div class="landing-actions">
                 <div class="landing-actions-primary">
                     <AuthorizeView>
@@ -36,258 +37,76 @@
                     </AuthorizeView>
                 </div>
                 <div class="landing-actions-secondary">
-                    <a class="btn landing-button" href="#interactive-workspace"><Icon Name="terminal" /> Try live workspace</a>
-                    <a class="btn landing-button" href="/documentation"><Icon Name="list" /> Documentation</a>
-                </div>
-            </div>
-            <div class="landing-badges">
-                <span class="badge-chip"><Icon Name="github" /> Open source (MIT)</span>
-                <span class="badge-chip"><Icon Name="shield" /> Fail-closed AST gate</span>
-                <span class="badge-chip"><Icon Name="lock" /> In-flight PII masking</span>
-                <span class="badge-chip"><Icon Name="list" /> Tamper-evident audit</span>
-                <span class="badge-chip"><Icon Name="sparkles" /> BYOAI assistant</span>
-                <span class="badge-chip"><Icon Name="grid" /> Multi-tenant</span>
-                <span class="badge-chip"><Icon Name="terminal" /> .NET 10 &amp; PostgreSQL</span>
-            </div>
-        </div>
-
-        <!-- Interactive Gate Simulator Card -->
-        <div class="sim-window" aria-label="Interactive Query Gate Simulator">
-            <div class="sim-header">
-                <div class="sim-dots">
-                    <span class="sim-dot"></span>
-                    <span class="sim-dot"></span>
-                    <span class="sim-dot"></span>
-                </div>
-                <span class="sim-header-title">LIVE QUERY GATE SIMULATOR</span>
-                <div class="sim-engine-badges">
-                    <button type="button" class="sim-engine-btn active" data-sim-engine="postgres">PostgreSQL</button>
-                    <button type="button" class="sim-engine-btn" data-sim-engine="sqlserver">SQL Server</button>
-                    <button type="button" class="sim-engine-btn" data-sim-engine="mysql">MySQL</button>
+                    <a class="btn landing-button" href="#interactive-workspace"><Icon Name="terminal" /> Explore live workspace</a>
                 </div>
             </div>
 
-            <!-- Scenario Selection Pills -->
-            <div class="sim-scenarios">
-                <button type="button" class="sim-scenario-btn active" data-sim-scenario="select">
-                    <Icon Name="check" /> Permitted SELECT
-                </button>
-                <button type="button" class="sim-scenario-btn" data-sim-scenario="masking">
-                    <Icon Name="lock" /> Dynamic Masking
-                </button>
-                <button type="button" class="sim-scenario-btn" data-sim-scenario="blocked">
-                    <Icon Name="alert" /> Blocked Dangerous DDL
-                </button>
-            </div>
-
-            <!-- Code Editor Preview -->
-            <div class="sim-code-area">
-                <div data-sim-code="select">
-                    <div class="sim-code-line">
-                        <span class="sim-line-num">01</span>
-                        <span><span class="sql-kw">SELECT</span> order_id, customer_name, total_usd</span>
-                    </div>
-                    <div class="sim-code-line">
-                        <span class="sim-line-num">02</span>
-                        <span><span class="sql-kw">FROM</span> public.orders <span class="sql-kw">WHERE</span> status = <span class="sql-str">'shipped'</span>;</span>
-                    </div>
-                </div>
-                <div data-sim-code="masking" hidden>
-                    <div class="sim-code-line">
-                        <span class="sim-line-num">01</span>
-                        <span><span class="sql-kw">SELECT</span> customer_id, full_name, email, card_number</span>
-                    </div>
-                    <div class="sim-code-line">
-                        <span class="sim-line-num">02</span>
-                        <span><span class="sql-kw">FROM</span> public.customers;</span>
-                    </div>
-                </div>
-                <div data-sim-code="blocked" hidden>
-                    <div class="sim-code-line">
-                        <span class="sim-line-num">01</span>
-                        <span><span class="sql-comment">-- Destructive DDL intercepted before execution</span></span>
-                    </div>
-                    <div class="sim-code-line">
-                        <span class="sim-line-num">02</span>
-                        <span><span class="sql-kw">DROP TABLE</span> public.orders;</span>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Simulator Toolbar -->
-            <div class="sim-toolbar">
-                <div class="sim-toolbar-left">
-                    <button type="button" class="sim-run-btn" data-sim-run>
-                        <Icon Name="play" /> <span data-sim-run-label>Run through gate</span>
-                    </button>
-                    <button type="button" class="sim-unmask-toggle" data-sim-unmask-btn hidden title="Simulates UNMASK privilege">
-                        <span data-sim-eye="open" hidden><Icon Name="eye" /></span>
-                        <span data-sim-eye="closed"><Icon Name="eye-off" /></span>
-                        <span data-sim-unmask-label>Masked view (default)</span>
+            <div class="landing-install" aria-label="Single-command server installation">
+                <div class="landing-install-bar">
+                    <span class="landing-install-prompt" aria-hidden="true">$</span>
+                    <code class="landing-install-cmd">curl -sSL https://raw.githubusercontent.com/arjunreddy-001/query-gate/main/scripts/install.sh | sudo bash</code>
+                    <button type="button"
+                            class="btn-code-copy landing-install-copy"
+                            data-copy="curl -sSL https://raw.githubusercontent.com/arjunreddy-001/query-gate/main/scripts/install.sh | sudo bash"
+                            title="Copy install command"
+                            aria-label="Copy install command">
+                        <Icon Name="copy" />
                     </button>
                 </div>
-                <div style="color: var(--text-dim); font-size: 0.74rem;">
-                    Target: <strong data-sim-target>PostgreSQL 16</strong>
+                <div class="landing-install-note">
+                    Single-command Linux install with Docker, PostgreSQL 17, optional Caddy HTTPS, and automated in-app updates.
                 </div>
-            </div>
-
-            <!-- Live Gate Status Bar -->
-            <div class="sim-status-bar">
-                <div class="sim-badge-row">
-                    <span class="sim-status-badge sim-badge-block" data-sim-badge="blocked" hidden><Icon Name="alert" /> GATE REJECTED</span>
-                    <span class="sim-status-badge sim-badge-pass" data-sim-badge="pass"><Icon Name="check" /> GATE PASSED</span>
-                    <span class="sim-status-badge sim-badge-mask" data-sim-badge="mask" hidden><Icon Name="lock" /> Masked in-flight</span>
-                    <span class="sim-status-badge sim-badge-audit"><Icon Name="shield" /> Audit logged</span>
-                </div>
-                <span data-sim-elapsed style="color: var(--text-faint); font-family: var(--mono); font-size: 0.72rem;">24 ms</span>
-            </div>
-
-            <!-- Output Inspection -->
-            <div class="sim-output">
-                <div class="sim-alert-block" data-sim-output="blocked" hidden>
-                    <Icon Name="alert" />
-                    <div>
-                        <strong>Execution blocked by AST security gate:</strong>
-                        <span>Statement type DROP TABLE is prohibited for role 'Developer'. The query was intercepted and rejected before touching the database.</span>
-                    </div>
-                </div>
-                <table class="sim-table" data-sim-output="masking" hidden>
-                    <thead>
-                        <tr>
-                            <th>ID</th>
-                            <th>Customer Name</th>
-                            <th>Email</th>
-                            <th>Credit Card</th>
-                        </tr>
-                    </thead>
-                    <tbody data-sim-mask-body="masked">
-                        <tr>
-                            <td>401</td>
-                            <td>Jane Doe</td>
-                            <td><span class="mask-tag">j***@@acme.com</span></td>
-                            <td><span class="mask-tag">•••• •••• •••• 4242</span></td>
-                        </tr>
-                        <tr>
-                            <td>402</td>
-                            <td>Alex Rivera</td>
-                            <td><span class="mask-tag">a***@@global.org</span></td>
-                            <td><span class="mask-tag">•••• •••• •••• 8812</span></td>
-                        </tr>
-                        <tr>
-                            <td>403</td>
-                            <td>Carlos Vance</td>
-                            <td><span class="mask-tag">c***@@summit.io</span></td>
-                            <td><span class="mask-tag">•••• •••• •••• 1904</span></td>
-                        </tr>
-                    </tbody>
-                    <tbody data-sim-mask-body="unmasked" hidden>
-                        <tr>
-                            <td>401</td>
-                            <td>Jane Doe</td>
-                            <td>jane.doe@@acme.com</td>
-                            <td>4532 8901 2341 4242</td>
-                        </tr>
-                        <tr>
-                            <td>402</td>
-                            <td>Alex Rivera</td>
-                            <td>alex.rivera@@global.org</td>
-                            <td>5412 7500 3981 8812</td>
-                        </tr>
-                        <tr>
-                            <td>403</td>
-                            <td>Carlos Vance</td>
-                            <td>carlos.vance@@summit.io</td>
-                            <td>3782 8224 6310 1904</td>
-                        </tr>
-                    </tbody>
-                </table>
-                <table class="sim-table" data-sim-output="select">
-                    <thead>
-                        <tr>
-                            <th>Order ID</th>
-                            <th>Customer</th>
-                            <th>Total</th>
-                            <th>Status</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td>101</td>
-                            <td>Acme Logistics</td>
-                            <td>$1,420.00</td>
-                            <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
-                        </tr>
-                        <tr>
-                            <td>102</td>
-                            <td>Global Tech Corp</td>
-                            <td>$850.50</td>
-                            <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
-                        </tr>
-                        <tr>
-                            <td>103</td>
-                            <td>Summit Retail</td>
-                            <td>$3,110.00</td>
-                            <td><span style="color: var(--ok); font-weight: 700;">Shipped</span></td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-            <div style="padding: 6px 14px 10px; font-size: 0.72rem; color: var(--text-faint); display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); background: var(--bg-sunken);">
-                <Icon Name="shield" />
-                <span>Simulated demonstration. Actual application interface and rule enforcement may differ based on tenant database configuration.</span>
             </div>
         </div>
     </section>
 
-    <!-- Project Trust Signals / Social Proof -->
-    <div class="landing-social-proof" aria-label="Project trust signals">
-        <a class="landing-social-proof-item" href="https://github.com/arjunreddy-001/query-gate" target="_blank" rel="noopener">
-            <Icon Name="github" /> Open source on GitHub
-        </a>
-        <a class="landing-social-proof-item" href="https://arjunreddy.in" target="_blank" rel="noopener">
-            <Icon Name="user" /> Built by Arjun Reddy
-        </a>
+    <!-- Consolidated Trust & Supported Engines Strip -->
+    <div class="landing-social-proof" aria-label="Supported engines and project credentials">
         <span class="landing-social-proof-item">
-            <Icon Name="shield" /> MIT License
+            <Icon Name="db" /> PostgreSQL, SQL Server, MySQL, MariaDB
         </span>
+        <span class="landing-proof-sep" aria-hidden="true"></span>
+        <span class="landing-social-proof-item">
+            <Icon Name="shield" /> Fail-closed AST gate
+        </span>
+        <span class="landing-proof-sep" aria-hidden="true"></span>
         <span class="landing-social-proof-item">
             <Icon Name="terminal" /> Built on .NET 10
         </span>
-        <span class="landing-social-proof-item">
-            <Icon Name="db" /> PostgreSQL · SQL Server · MySQL · MariaDB
-        </span>
+        <span class="landing-proof-sep" aria-hidden="true"></span>
+        <a class="landing-social-proof-item" href="https://github.com/arjunreddy-001/query-gate" target="_blank" rel="noopener">
+            <Icon Name="github" /> Open source (MIT)
+        </a>
     </div>
 
-    <!-- Interactive Workspace Sandbox (Authentic Post-Login Experience) -->
-    <section class="landing-section" id="interactive-workspace" aria-labelledby="workspace-title">
-        <div class="landing-section-head">
+    <!-- Elevated Interactive Workspace Preview -->
+    <section class="landing-section landing-preview-section" id="interactive-workspace" aria-labelledby="workspace-title">
+        <div class="landing-section-head centered">
             <span class="landing-kicker">WORKSPACE PREVIEW</span>
-            <h2 id="workspace-title">The governed query workspace, in action.</h2>
-            <p>See what users experience after logging in: schema exploration, AST gate checks, in-flight masking, and visual explain plans.</p>
+            <h2 id="workspace-title">One workspace for governed SQL.</h2>
+            <p>Inspect schemas, test permitted reads, verify in-flight PII redaction, see fail-closed AST rejections, and trace visual explain plans in one place.</p>
         </div>
 
-        <div class="preview-window" aria-label="Authentic Query Gate Post-Login Workspace Preview">
-            <!-- Window Top Chrome -->
+        <div class="preview-window" aria-label="Query Gate Governed SQL Workspace Preview">
+            <!-- Window Chrome -->
             <div class="preview-window-top">
-                <div class="sim-dots">
+                <div class="sim-dots" aria-hidden="true">
                     <span class="sim-dot"></span>
                     <span class="sim-dot"></span>
                     <span class="sim-dot"></span>
                 </div>
                 <div class="preview-window-title">
-                    <Icon Name="terminal" /> Query Gate · Governed SQL Workspace (Post-Login View)
+                    <Icon Name="terminal" /> Query Gate · Governed SQL Workspace
                 </div>
                 <div class="preview-disclaimer-pill">
-                    <Icon Name="shield" />
-                    <span>Representational Preview</span>
-                    <span class="preview-disclaimer-extra"> · Actual UI May Differ</span>
+                    <span class="preview-live-dot" aria-hidden="true"></span>
+                    <span>Interactive Preview</span>
                 </div>
             </div>
 
-            <!-- The Full App Shell Simulation -->
+            <!-- Authentic App Shell -->
             <div class="preview-shell">
-                <!-- Authentic Left Sidebar -->
-                <aside class="preview-sidebar" aria-label="Simulated Application Sidebar">
+                <aside class="preview-sidebar" aria-label="Simulated application sidebar">
                     <div class="preview-sidebar-brand">
                         <span class="brand-mark"><Icon Name="db" /></span>
                         <span>Query Gate</span>
@@ -314,36 +133,33 @@
                     <button class="preview-pin-btn" type="button" title="Pin sidebar"><Icon Name="panel" /> <span>Pin sidebar</span></button>
                 </aside>
 
-                <!-- Authentic Main Content Area -->
                 <div class="preview-main-content">
-                    <!-- Authentic Topbar -->
                     <header class="preview-topbar">
                         <div class="preview-topbar-left">
                             <span class="preview-topbar-title">Query workspace</span>
-                            <span class="badge ok" style="font-size: 0.68rem; padding: 2px 7px;"><Icon Name="check" /> Connected</span>
+                            <span class="badge ok preview-conn-badge"><Icon Name="check" /> Connected</span>
                         </div>
                         <div class="preview-topbar-right">
-                            <span style="font-size: 0.85rem; color: var(--text-dim); display: inline-flex;">
+                            <span class="preview-topbar-icon">
                                 <span class="theme-sun"><Icon Name="sun" /></span>
                                 <span class="theme-moon"><Icon Name="moon" /></span>
                             </span>
-                            <span style="position: relative; display: inline-flex; color: var(--text-dim); font-size: 0.85rem;">
+                            <span class="preview-topbar-icon preview-bell-wrap">
                                 <Icon Name="bell" />
-                                <span class="preview-nav-badge" style="position: absolute; top: -5px; right: -5px; font-size: 8px; padding: 1px 4px;">2</span>
+                                <span class="preview-bell-count">2</span>
                             </span>
                             <div class="preview-user-chip">
                                 <span class="preview-avatar">AR</span>
-                                <div>
-                                    <strong style="display: block; font-size: 0.72rem;">Arjun Reddy</strong>
-                                    <span style="font-size: 0.64rem; color: var(--text-dim);">Developer (Least-Privilege)</span>
+                                <div class="preview-user-meta">
+                                    <strong>Arjun Reddy</strong>
+                                    <span>Developer</span>
                                 </div>
                             </div>
                         </div>
                     </header>
 
-                    <!-- The Query Workspace Inside the App Frame -->
                     <div class="preview-ws">
-                        <!-- Left Panel: Objects, Saved, History -->
+                        <!-- Object Explorer -->
                         <aside class="preview-ws-side" aria-label="Object Explorer">
                             <div class="preview-ws-side-tabs">
                                 <button type="button" class="preview-ws-side-tab active">Objects</button>
@@ -351,8 +167,8 @@
                                 <button type="button" class="preview-ws-side-tab">History</button>
                             </div>
                             <div class="preview-filter-row">
-                                <input type="search" class="preview-filter-input" placeholder="Filter objects..." value="" readonly />
-                                <span style="font-size: 0.68rem; color: var(--text-faint);"><Icon Name="refresh" /></span>
+                                <input type="search" class="preview-filter-input" placeholder="Filter objects..." value="" readonly aria-label="Filter objects" />
+                                <span class="preview-filter-refresh"><Icon Name="refresh" /></span>
                             </div>
                             <div class="preview-obj-icons">
                                 <span class="preview-obj-btn active"><Icon Name="list" /> All</span>
@@ -360,50 +176,45 @@
                                 <span class="preview-obj-btn"><Icon Name="eye" /> Views</span>
                             </div>
 
-                            <!-- Real Object Explorer Tree Items -->
-                            <div style="display: flex; flex-direction: column; gap: 3px; margin-top: 4px;">
-                                <!-- Table: orders -->
-                                <div class="tree-item active" data-ws-tab="orders" style="padding: 4px 6px; font-size: 0.76rem;">
-                                    <span style="color: var(--text-faint); font-size: 10px;">▾</span>
+                            <div class="preview-tree">
+                                <button type="button" class="tree-item preview-tree-item active" data-ws-tab="orders">
+                                    <span class="preview-tree-caret">&#9662;</span>
                                     <Icon Name="table" />
-                                    <span style="font-weight: 600;">public.orders</span>
-                                    <span class="faint small" style="margin-left: auto; font-size: 10px;">Table</span>
-                                </div>
-                                <div style="display: flex; flex-direction: column; gap: 2px;">
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> id (int8)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> customer_name (text)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> order_date (date)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> status (text)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> total (numeric)</div>
+                                    <span class="preview-tree-name">public.orders</span>
+                                    <span class="preview-tree-kind">Table</span>
+                                </button>
+                                <div class="preview-tree-cols">
+                                    <div class="tree-col preview-tree-col"><span></span> id (int8)</div>
+                                    <div class="tree-col preview-tree-col"><span></span> customer_name (text)</div>
+                                    <div class="tree-col preview-tree-col"><span></span> order_date (date)</div>
+                                    <div class="tree-col preview-tree-col"><span></span> status (text)</div>
+                                    <div class="tree-col preview-tree-col"><span></span> total (numeric)</div>
                                 </div>
 
-                                <!-- Table: customers -->
-                                <div class="tree-item" data-ws-tab="customers" style="padding: 4px 6px; font-size: 0.76rem; margin-top: 4px;">
-                                    <span style="color: var(--text-faint); font-size: 10px;">▾</span>
+                                <button type="button" class="tree-item preview-tree-item" data-ws-tab="customers">
+                                    <span class="preview-tree-caret">&#9662;</span>
                                     <Icon Name="table" />
-                                    <span style="font-weight: 600;">public.customers</span>
-                                    <span class="faint small" style="margin-left: auto; font-size: 10px;">Table</span>
-                                </div>
-                                <div style="display: flex; flex-direction: column; gap: 2px;">
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> id (int8)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px;"><span style="opacity:0.6;font-size:9px">●</span> full_name (text)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px; color: var(--warn);"><span style="opacity:0.6;font-size:9px">●</span> email (MASKED)</div>
-                                    <div class="tree-col" style="font-size: 0.7rem; padding-left: 24px; color: var(--warn);"><span style="opacity:0.6;font-size:9px">●</span> card_number (MASKED)</div>
+                                    <span class="preview-tree-name">public.customers</span>
+                                    <span class="preview-tree-kind">Table</span>
+                                </button>
+                                <div class="preview-tree-cols">
+                                    <div class="tree-col preview-tree-col"><span></span> id (int8)</div>
+                                    <div class="tree-col preview-tree-col"><span></span> full_name (text)</div>
+                                    <div class="tree-col preview-tree-col is-masked"><span></span> email (MASKED)</div>
+                                    <div class="tree-col preview-tree-col is-masked"><span></span> card_number (MASKED)</div>
                                 </div>
 
-                                <!-- View: order_analytics -->
-                                <div class="tree-item" data-ws-tab="explain" style="padding: 4px 6px; font-size: 0.76rem; margin-top: 4px;">
-                                    <span style="color: var(--text-faint); font-size: 10px;">▸</span>
+                                <button type="button" class="tree-item preview-tree-item" data-ws-tab="explain">
+                                    <span class="preview-tree-caret">&#9656;</span>
                                     <Icon Name="eye" />
-                                    <span style="font-weight: 600;">public.order_analytics</span>
-                                    <span class="faint small" style="margin-left: auto; font-size: 10px;">View</span>
-                                </div>
+                                    <span class="preview-tree-name">public.order_analytics</span>
+                                    <span class="preview-tree-kind">View</span>
+                                </button>
                             </div>
                         </aside>
 
-                        <!-- Right Area: Action Toolbar, Compact Tab Bar, Code Editor, Results Card -->
+                        <!-- Workspace Main Area: Toolbar before Tabs -->
                         <div class="preview-ws-main">
-                            <!-- Action Toolbar -->
                             <div class="preview-ws-bar">
                                 <button type="button" class="icon-btn sm" title="Hide object explorer (Ctrl+\)" aria-label="Hide object explorer"><Icon Name="list" /></button>
                                 <button type="button" class="preview-db-btn" title="Switch database (prod-postgres)">
@@ -435,55 +246,62 @@
                                 </div>
                             </div>
 
-                            <!-- Compact Tab Bar -->
                             <div class="preview-ws-tabs">
                                 <div class="preview-ws-tab active" data-ws-tab="orders">
                                     <Icon Name="code" />
                                     <span class="preview-ws-tab-label">orders_report.sql</span>
-                                    <span class="preview-ws-tab-close">×</span>
+                                    <span class="preview-ws-tab-close" aria-hidden="true">&#215;</span>
                                 </div>
                                 <div class="preview-ws-tab" data-ws-tab="customers">
                                     <Icon Name="code" />
                                     <span class="preview-ws-tab-label">customer_masking.sql</span>
-                                    <span class="preview-ws-tab-close">×</span>
+                                    <span class="preview-ws-tab-close" aria-hidden="true">&#215;</span>
                                 </div>
                                 <div class="preview-ws-tab" data-ws-tab="explain">
                                     <Icon Name="code" />
                                     <span class="preview-ws-tab-label">explain_joins.sql</span>
-                                    <span class="preview-ws-tab-close">×</span>
+                                    <span class="preview-ws-tab-close" aria-hidden="true">&#215;</span>
+                                </div>
+                                <div class="preview-ws-tab" data-ws-tab="blocked">
+                                    <Icon Name="alert" />
+                                    <span class="preview-ws-tab-label">blocked_ddl.sql</span>
+                                    <span class="preview-ws-tab-close" aria-hidden="true">&#215;</span>
                                 </div>
                                 <button type="button" class="preview-ws-tab-new" title="New query tab"><Icon Name="plus" /><span>New</span></button>
                             </div>
 
-                            <!-- Editor Area -->
                             <div class="preview-code-editor">
                                 <div data-ws-code="orders">
-                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Role: Developer (Whitelisted: SELECT on public.orders)</span></div>
+                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Role: Developer (Permitted: SELECT on public.orders)</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">SELECT</span> id, customer_name, order_date, status, total</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">3</span><span><span class="sql-kw">FROM</span> public.orders</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">4</span><span><span class="sql-kw">WHERE</span> status <span class="sql-kw">IN</span> (<span class="sql-str">'Delivered'</span>, <span class="sql-str">'Processing'</span>)</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">5</span><span><span class="sql-kw">ORDER BY</span> id <span class="sql-kw">DESC LIMIT</span> 4;</span></div>
                                 </div>
                                 <div data-ws-code="customers" hidden>
-                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- In-flight Dynamic Data Masking enabled for PCI-DSS &amp; GDPR</span></div>
+                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- In-flight Dynamic Data Masking active (PCI-DSS &amp; GDPR)</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">SELECT</span> id, full_name, email, card_number, country</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">3</span><span><span class="sql-kw">FROM</span> public.customers</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">4</span><span><span class="sql-kw">ORDER BY</span> id <span class="sql-kw">ASC LIMIT</span> 4;</span></div>
                                 </div>
                                 <div data-ws-code="explain" hidden>
-                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Estimated visual explain execution plan with cost bounds</span></div>
+                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Visual DAG execution plan with operator cost bounds</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">EXPLAIN ANALYZE SELECT</span> o.id, c.full_name, o.total</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">3</span><span><span class="sql-kw">FROM</span> public.orders o</span></div>
                                     <div class="preview-code-row"><span class="preview-code-num">4</span><span><span class="sql-kw">JOIN</span> public.customers c <span class="sql-kw">ON</span> o.customer_id = c.id;</span></div>
+                                </div>
+                                <div data-ws-code="blocked" hidden>
+                                    <div class="preview-code-row"><span class="preview-code-num">1</span><span class="sql-comment">-- Destructive DDL intercepted fail-closed before database execution</span></div>
+                                    <div class="preview-code-row"><span class="preview-code-num">2</span><span><span class="sql-kw">DROP TABLE</span> public.orders;</span></div>
                                 </div>
                             </div>
 
                             <div class="ws-split" title="Resize splitter"></div>
 
-                            <!-- Results Card -->
                             <div class="preview-results-card">
-                                <div class="preview-results-header card-head" style="padding: 5px 12px;">
-                                    <span class="badge ok">Success</span>
+                                <div class="preview-results-header card-head">
+                                    <span class="badge ok" data-ws-outcome-ok>Success</span>
+                                    <span class="badge bad" data-ws-outcome-bad hidden><Icon Name="alert" /> Gate Rejected</span>
                                     <span class="badge warn" data-ws-masked-badge hidden title="Sensitive PII columns redacted (no UNMASK permission)"><Icon Name="lock" /> Masked (2 PII redacted)</span>
                                     <span class="muted small" data-ws-meta>38 ms · 4 row(s) returned</span>
                                     <div class="actions">
@@ -497,7 +315,8 @@
                                             <Icon Name="activity" /> Execution Plan
                                         </button>
                                         <button type="button" class="btn btn-sm" data-ws-export title="Export results to CSV, Excel, or JSON">
-                                            <Icon Name="download" /> <span data-ws-export-label>Export ▾</span>
+                                            <Icon Name="download" /> <span data-ws-export-label>Export</span>
+                                            <Icon Name="chevron-down" Class="ws-caret-icon" />
                                         </button>
                                         <button type="button" class="btn btn-sm" data-ws-results-tab="audit">
                                             <Icon Name="shield" /> Audit Record
@@ -507,7 +326,7 @@
 
                                 <div class="preview-results-body">
                                     <div data-ws-results-pane="data">
-                                        <table class="sim-table" data-ws-data-table="orders">
+                                        <table class="qg-data-table" data-ws-data-table="orders">
                                             <thead>
                                                 <tr>
                                                     <th>#</th>
@@ -520,40 +339,41 @@
                                             </thead>
                                             <tbody>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">1</td>
-                                                    <td>ORD-9821</td>
+                                                    <td class="cell-num">1</td>
+                                                    <td class="mono">ORD-9821</td>
                                                     <td>Apex Logistics</td>
-                                                    <td>2026-11-17</td>
-                                                    <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
-                                                    <td>$4,820.00</td>
+                                                    <td class="mono">2026-11-17</td>
+                                                    <td><span class="status-text ok">Delivered</span></td>
+                                                    <td class="mono">$4,820.00</td>
                                                 </tr>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">2</td>
-                                                    <td>ORD-9820</td>
+                                                    <td class="cell-num">2</td>
+                                                    <td class="mono">ORD-9820</td>
                                                     <td>Vanguard Systems</td>
-                                                    <td>2026-11-17</td>
-                                                    <td><span style="color: var(--info-ink); font-weight: 700;">Processing</span></td>
-                                                    <td>$1,290.00</td>
+                                                    <td class="mono">2026-11-17</td>
+                                                    <td><span class="status-text info">Processing</span></td>
+                                                    <td class="mono">$1,290.00</td>
                                                 </tr>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">3</td>
-                                                    <td>ORD-9819</td>
+                                                    <td class="cell-num">3</td>
+                                                    <td class="mono">ORD-9819</td>
                                                     <td>Cascade Media</td>
-                                                    <td>2026-11-16</td>
-                                                    <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
-                                                    <td>$875.00</td>
+                                                    <td class="mono">2026-11-16</td>
+                                                    <td><span class="status-text ok">Delivered</span></td>
+                                                    <td class="mono">$875.00</td>
                                                 </tr>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">4</td>
-                                                    <td>ORD-9818</td>
+                                                    <td class="cell-num">4</td>
+                                                    <td class="mono">ORD-9818</td>
                                                     <td>Northwind Labs</td>
-                                                    <td>2026-11-16</td>
-                                                    <td><span style="color: var(--ok); font-weight: 700;">Delivered</span></td>
-                                                    <td>$2,450.00</td>
+                                                    <td class="mono">2026-11-16</td>
+                                                    <td><span class="status-text ok">Delivered</span></td>
+                                                    <td class="mono">$2,450.00</td>
                                                 </tr>
                                             </tbody>
                                         </table>
-                                        <table class="sim-table" data-ws-data-table="customers" hidden>
+
+                                        <table class="qg-data-table" data-ws-data-table="customers" hidden>
                                             <thead>
                                                 <tr>
                                                     <th>#</th>
@@ -566,32 +386,32 @@
                                             </thead>
                                             <tbody>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">1</td>
-                                                    <td>CUST-104</td>
+                                                    <td class="cell-num">1</td>
+                                                    <td class="mono">CUST-104</td>
                                                     <td>Sarah Connor</td>
                                                     <td><span class="mask-tag">s***@@cyber.io</span></td>
                                                     <td><span class="mask-tag">•••• •••• •••• 9012</span></td>
                                                     <td>United States</td>
                                                 </tr>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">2</td>
-                                                    <td>CUST-105</td>
+                                                    <td class="cell-num">2</td>
+                                                    <td class="mono">CUST-105</td>
                                                     <td>Bruce Wayne</td>
                                                     <td><span class="mask-tag">b***@@wayne.com</span></td>
                                                     <td><span class="mask-tag">•••• •••• •••• 4410</span></td>
                                                     <td>United States</td>
                                                 </tr>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">3</td>
-                                                    <td>CUST-106</td>
+                                                    <td class="cell-num">3</td>
+                                                    <td class="mono">CUST-106</td>
                                                     <td>Diana Prince</td>
                                                     <td><span class="mask-tag">d***@@themyscira.gov</span></td>
                                                     <td><span class="mask-tag">•••• •••• •••• 3180</span></td>
                                                     <td>Greece</td>
                                                 </tr>
                                                 <tr>
-                                                    <td style="color: var(--text-faint);">4</td>
-                                                    <td>CUST-107</td>
+                                                    <td class="cell-num">4</td>
+                                                    <td class="mono">CUST-107</td>
                                                     <td>Clark Kent</td>
                                                     <td><span class="mask-tag">c***@@dailyplanet.net</span></td>
                                                     <td><span class="mask-tag">•••• •••• •••• 7721</span></td>
@@ -599,10 +419,20 @@
                                                 </tr>
                                             </tbody>
                                         </table>
-                                        <div data-ws-data-table="explain" hidden style="font-size: 0.82rem; color: var(--text-dim); line-height: 1.6;">
-                                            Execution Plan ready. Click the <strong>Execution Plan</strong> button above to inspect hierarchical operator nodes and filter scans.
+
+                                        <div data-ws-data-table="explain" hidden class="preview-info-msg">
+                                            Execution Plan ready. Select <strong>Execution Plan</strong> above to inspect operator nodes, index scans, and relative cost bounds.
+                                        </div>
+
+                                        <div data-ws-data-table="blocked" hidden class="preview-gate-block">
+                                            <Icon Name="alert" />
+                                            <div>
+                                                <strong>Blocked by AST security gate</strong>
+                                                <span>Statement type <code>DROP TABLE</code> is not permitted for role <code>Developer</code> on <code>prod-postgres</code>. The query was rejected before reaching the database engine, and an immutable audit entry was recorded.</span>
+                                            </div>
                                         </div>
                                     </div>
+
                                     <div data-ws-results-pane="explain" hidden>
                                         <div class="explain-tree">
                                             <div class="explain-node">
@@ -639,31 +469,39 @@
                                             </div>
                                         </div>
                                     </div>
+
                                     <div data-ws-results-pane="messages" hidden>
-                                        <div style="font-family: var(--mono); font-size: 0.78rem; color: var(--text-dim); line-height: 1.6;">
-                                            <div>Query executed successfully on target: prod-postgres</div>
+                                        <div class="preview-msg-log" data-ws-msg-allow>
+                                            <div>Target connection: prod-postgres (PostgreSQL 16)</div>
                                             <div>ScriptDom AST Check: Approved (SELECT Statement)</div>
                                             <div>Audit Log: Record committed to PostgreSQL storage before engine execution</div>
-                                            <div style="color: var(--ok); margin-top: 4px;" data-ws-msg-count>Rows returned: 4 in 38 ms</div>
+                                            <div class="preview-msg-outcome ok" data-ws-msg-count>Rows returned: 4 in 38 ms</div>
+                                        </div>
+                                        <div class="preview-msg-log" data-ws-msg-block hidden>
+                                            <div>Target connection: prod-postgres (PostgreSQL 16)</div>
+                                            <div>ScriptDom AST Check: Rejected (DropTableStatement prohibited for Developer)</div>
+                                            <div>Audit Log: Rejection record #AUD-202611-94813 committed to PostgreSQL storage</div>
+                                            <div class="preview-msg-outcome bad">Execution aborted at gate in 2 ms. Engine was not contacted.</div>
                                         </div>
                                     </div>
+
                                     <div data-ws-results-pane="audit" hidden>
-                                        <div style="font-family: var(--mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 6px;">
-                                            <div style="display: flex; justify-content: space-between; padding: 5px 8px; background: var(--bg-sunken); border-radius: 4px; border: 1px solid var(--line);">
-                                                <span style="color: var(--text-dim);">Audit Log Identifier:</span>
-                                                <strong>#AUD-202611-94812</strong>
+                                        <div class="preview-audit-list">
+                                            <div class="preview-audit-row">
+                                                <span>Audit Log Identifier</span>
+                                                <strong data-ws-audit-id>#AUD-202611-94812</strong>
                                             </div>
-                                            <div style="display: flex; justify-content: space-between; padding: 5px 8px; background: var(--bg-sunken); border-radius: 4px; border: 1px solid var(--line);">
-                                                <span style="color: var(--text-dim);">Actor &amp; Role:</span>
-                                                <strong>arjun@@company.internal (Role: Developer)</strong>
+                                            <div class="preview-audit-row">
+                                                <span>Actor &amp; Role</span>
+                                                <strong>arjun@@company.internal (Developer)</strong>
                                             </div>
-                                            <div style="display: flex; justify-content: space-between; padding: 5px 8px; background: var(--bg-sunken); border-radius: 4px; border: 1px solid var(--line);">
-                                                <span style="color: var(--text-dim);">Target Engine &amp; DB:</span>
+                                            <div class="preview-audit-row">
+                                                <span>Target Engine &amp; DB</span>
                                                 <strong>prod-postgres (PostgreSQL 16)</strong>
                                             </div>
-                                            <div style="display: flex; justify-content: space-between; padding: 5px 8px; background: var(--bg-sunken); border-radius: 4px; border: 1px solid var(--line);">
-                                                <span style="color: var(--text-dim);">Pre-Execution Guarantee:</span>
-                                                <span style="color: var(--ok); font-weight: 700;">Fail-closed audit write confirmed before execution</span>
+                                            <div class="preview-audit-row">
+                                                <span>Pre-Execution Guarantee</span>
+                                                <strong class="status-text ok" data-ws-audit-status>Fail-closed audit write confirmed before execution</strong>
                                             </div>
                                         </div>
                                     </div>
@@ -675,207 +513,166 @@
             </div>
         </div>
 
-        <!-- Disclaimer Box -->
-        <div class="preview-disclaimer-note">
-            <Icon Name="shield" />
-            <div class="preview-disclaimer-content">
-                <div class="preview-disclaimer-lead">
-                    <strong>Representational Interface:</strong>
-                    <span>Interactive simulation. Actual interface adapts to your assigned roles, permissions, and database engines.</span>
-                </div>
-                <details class="preview-disclaimer-expand">
-                    <summary class="preview-disclaimer-more-btn">
-                        <span>Read details</span>
-                        <Icon Name="chevron" />
-                    </summary>
-                    <p class="preview-disclaimer-details-text">
-                        Production workspaces feature a full Monaco SQL editor with IntelliSense autocomplete, resizable split panels, persistent tabs, and multi-format exports for CSV, Excel (.xlsx, .xlsb), JSON, Markdown, and SQL INSERT.
-                    </p>
-                </details>
-            </div>
-        </div>
+        <p class="preview-caption">
+            Interactive static preview. Production workspaces include a full Monaco SQL editor with IntelliSense, resizable splits, persistent tabs, Form Mode, and multi-format exports (CSV, Excel, JSON, Markdown, SQL INSERT).
+        </p>
     </section>
 
-    <!-- Interactive 4-Step Governance Lifecycle (Replaces static numbered list) -->
+    <!-- Governance Lifecycle -->
     <section class="landing-section" aria-labelledby="workflow-title">
         <div class="landing-section-head">
             <span class="landing-kicker">GOVERNANCE LIFECYCLE</span>
             <h2 id="workflow-title">Four steps to governed database access.</h2>
-            <p>From initial engine registration to immutable audit logs, Query Gate inserts security guardrails without interrupting developer workflows.</p>
+            <p>Insert deterministic security guardrails from engine registration to immutable audit logs without slowing engineering down.</p>
         </div>
 
-        <!-- 4 Step Interactive Stepper Navigation -->
         <div class="lifecycle-stepper" role="tablist" aria-label="Governance steps">
             <div class="lifecycle-card active" data-lifecycle-step="1" role="tab" tabindex="0">
-                <span class="step-num">STEP 01</span>
+                <span class="step-num">01</span>
                 <h3>Register database</h3>
-                <p>Connect SQL Server, PostgreSQL, MySQL or MariaDB with dedicated least-privilege credentials.</p>
+                <p>Connect SQL Server, PostgreSQL, MySQL, or MariaDB with dedicated least-privilege accounts.</p>
             </div>
             <div class="lifecycle-card" data-lifecycle-step="2" role="tab" tabindex="0">
-                <span class="step-num">STEP 02</span>
+                <span class="step-num">02</span>
                 <h3>Grant access</h3>
-                <p>Assign granular role permissions, schema whitelists, and temporary time-window countdowns.</p>
+                <p>Assign granular role permissions, schema scopes, and expiring time-window grants.</p>
             </div>
             <div class="lifecycle-card" data-lifecycle-step="3" role="tab" tabindex="0">
-                <span class="step-num">STEP 03</span>
+                <span class="step-num">03</span>
                 <h3>Run checked SQL</h3>
-                <p>ScriptDom AST parses queries in memory. Prohibited statements are rejected fail-closed.</p>
+                <p>ScriptDom AST parses queries in memory and rejects prohibited statements fail-closed.</p>
             </div>
             <div class="lifecycle-card" data-lifecycle-step="4" role="tab" tabindex="0">
-                <span class="step-num">STEP 04</span>
+                <span class="step-num">04</span>
                 <h3>Immutable audit trail</h3>
-                <p>Pre-execution audit writes guarantee every query is logged with actor, hash, and duration.</p>
+                <p>Pre-execution audit writes guarantee every query is logged with actor, hash, and latency.</p>
             </div>
         </div>
 
-        <!-- Interactive Lifecycle Demonstration Panel -->
         <div class="lifecycle-panel">
             <div data-lifecycle-panel="1">
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
+                <div class="lifecycle-panel-grid">
                     <div>
-                        <span class="landing-kicker">STEP 01 IN ACTION</span>
-                        <h3 style="margin: 8px 0 12px; font-size: 1.3rem;">Zero Shared Root Passwords</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 16px;">
-                            Query Gate maintains single-tenant connection pools with encrypted credentials. Users never see or touch the database connection strings, passwords, or network endpoints.
+                        <span class="landing-kicker">STEP 01</span>
+                        <h3>Zero shared root passwords</h3>
+                        <p class="panel-body-copy">
+                            Query Gate maintains isolated per-tenant connection pools with encrypted credentials. Engineers never see or copy raw connection strings, database passwords, or internal network endpoints.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="badge-chip"><Icon Name="shield" /> TLS / SSL Enforced</span>
-                            <span class="badge-chip"><Icon Name="lock" /> Secret Encryption</span>
-                            <span class="badge-chip"><Icon Name="activity" /> Connection Health Check</span>
+                        <div class="panel-chip-row">
+                            <span class="badge-chip"><Icon Name="shield" /> TLS / SSL enforced</span>
+                            <span class="badge-chip"><Icon Name="lock" /> AES-256 secret encryption</span>
+                            <span class="badge-chip"><Icon Name="activity" /> Live health checks</span>
                         </div>
                     </div>
-                    <div style="padding: 18px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--line); font-family: var(--mono); font-size: 0.78rem;">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 10px; color: var(--text-dim);">
-                            <span>Target Engine:</span>
-                            <strong style="color: var(--text);">PostgreSQL 16</strong>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 10px; color: var(--text-dim);">
-                            <span>Host &amp; Port:</span>
-                            <span>pg-cluster.internal:5432</span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 10px; color: var(--text-dim);">
-                            <span>Service Account:</span>
-                            <span>svc_querygate_ro</span>
-                        </div>
-                        <div style="display: flex; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--line); color: var(--ok); font-weight: 700;">
-                            <span>Health status:</span>
-                            <span>Healthy (Round-trip 8ms)</span>
-                        </div>
+                    <div class="lifecycle-artifact mono">
+                        <div class="artifact-row"><span>Target Engine</span><strong>PostgreSQL 16</strong></div>
+                        <div class="artifact-row"><span>Host &amp; Port</span><span>pg-cluster.internal:5432</span></div>
+                        <div class="artifact-row"><span>Service Account</span><span>svc_querygate_ro</span></div>
+                        <div class="artifact-row artifact-row-foot ok"><span>Health status</span><span>Healthy (8 ms)</span></div>
                     </div>
                 </div>
             </div>
+
             <div data-lifecycle-panel="2" hidden>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
+                <div class="lifecycle-panel-grid">
                     <div>
-                        <span class="landing-kicker">STEP 02 IN ACTION</span>
-                        <h3 style="margin: 8px 0 12px; font-size: 1.3rem;">Granular Scopes &amp; Time Windows</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 16px;">
-                            Configure access by role or user. Restrict visibility to specific schemas and tables. Grant temporary elevated access that expires automatically after a set window.
+                        <span class="landing-kicker">STEP 02</span>
+                        <h3>Granular scopes and time windows</h3>
+                        <p class="panel-body-copy">
+                            Configure access by role or user, restrict visibility to specific schemas and tables, and grant temporary elevated privileges that auto-revoke when the window closes.
                         </p>
-                        <div style="display: flex; align-items: center; gap: 10px; font-size: 0.85rem; font-weight: 600;">
+                        <div class="panel-meta-note">
                             <Icon Name="clock" />
                             <span>Temporary Window: <strong>2 hours (auto-revoked)</strong></span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 0.78rem; overflow-x: auto;">
-                        <table style="width: 100%; border-collapse: collapse;">
+                    <div class="lifecycle-artifact lifecycle-artifact-table">
+                        <table class="qg-data-table">
                             <thead>
-                                <tr style="border-bottom: 1px solid var(--line); color: var(--text-dim); text-align: left;">
-                                    <th style="padding: 6px;">Role</th>
-                                    <th style="padding: 6px;">SELECT</th>
-                                    <th style="padding: 6px;">UPDATE</th>
-                                    <th style="padding: 6px;">Masking</th>
+                                <tr>
+                                    <th>Role</th>
+                                    <th>SELECT</th>
+                                    <th>UPDATE</th>
+                                    <th>Masking</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr style="border-bottom: 1px solid var(--line);">
-                                    <td style="padding: 6px; font-weight: 600;">Developer</td>
-                                    <td style="padding: 6px; color: var(--ok);"><Icon Name="check" /> Allowed</td>
-                                    <td style="padding: 6px; color: var(--warn);"><Icon Name="clock" /> Approval req</td>
-                                    <td style="padding: 6px;"><span class="mask-tag">Enforced</span></td>
-                                </tr>
-                                <tr style="border-bottom: 1px solid var(--line);">
-                                    <td style="padding: 6px; font-weight: 600;">Data Analyst</td>
-                                    <td style="padding: 6px; color: var(--ok);"><Icon Name="check" /> Allowed</td>
-                                    <td style="padding: 6px; color: var(--bad);"><Icon Name="x" /> Denied</td>
-                                    <td style="padding: 6px;"><span class="mask-tag">Enforced</span></td>
+                                <tr>
+                                    <td><strong>Developer</strong></td>
+                                    <td><span class="status-text ok"><Icon Name="check" /> Allowed</span></td>
+                                    <td><span class="status-text warn"><Icon Name="clock" /> Approval</span></td>
+                                    <td><span class="mask-tag">Enforced</span></td>
                                 </tr>
                                 <tr>
-                                    <td style="padding: 6px; font-weight: 600;">DBA / Lead</td>
-                                    <td style="padding: 6px; color: var(--ok);"><Icon Name="check" /> Allowed</td>
-                                    <td style="padding: 6px; color: var(--ok);"><Icon Name="check" /> Allowed</td>
-                                    <td style="padding: 6px; color: var(--ok);"><Icon Name="eye" /> UNMASK</td>
+                                    <td><strong>Data Analyst</strong></td>
+                                    <td><span class="status-text ok"><Icon Name="check" /> Allowed</span></td>
+                                    <td><span class="status-text bad"><Icon Name="x" /> Denied</span></td>
+                                    <td><span class="mask-tag">Enforced</span></td>
+                                </tr>
+                                <tr>
+                                    <td><strong>DBA / Lead</strong></td>
+                                    <td><span class="status-text ok"><Icon Name="check" /> Allowed</span></td>
+                                    <td><span class="status-text ok"><Icon Name="check" /> Allowed</span></td>
+                                    <td><span class="status-text ok"><Icon Name="eye" /> UNMASK</span></td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </div>
             </div>
+
             <div data-lifecycle-panel="3" hidden>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
+                <div class="lifecycle-panel-grid">
                     <div>
-                        <span class="landing-kicker">STEP 03 IN ACTION</span>
-                        <h3 style="margin: 8px 0 12px; font-size: 1.3rem;">Fail-Closed AST Parser</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 16px;">
-                            Before any query is sent across the wire, Query Gate breaks it down using Microsoft ScriptDom and dialect normalizers to verify statement types, object references, and syntax correctness.
+                        <span class="landing-kicker">STEP 03</span>
+                        <h3>Fail-closed AST parser</h3>
+                        <p class="panel-body-copy">
+                            Before any statement crosses the wire, Query Gate parses it in memory with Microsoft ScriptDom and engine dialect normalizers to verify statement types and object references.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="badge-chip"><Icon Name="shield" /> Injection Defense</span>
-                            <span class="badge-chip"><Icon Name="check" /> Whitelist Validation</span>
-                            <span class="badge-chip"><Icon Name="alert" /> Destructive Block</span>
+                        <div class="panel-chip-row">
+                            <span class="badge-chip"><Icon Name="shield" /> Injection defense</span>
+                            <span class="badge-chip"><Icon Name="check" /> Object whitelist validation</span>
+                            <span class="badge-chip"><Icon Name="alert" /> Destructive DDL block</span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--line); font-family: var(--mono); font-size: 0.76rem; display: flex; flex-direction: column; gap: 8px;">
-                        <div style="padding: 8px; background: var(--bg-elev); border-radius: 6px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between;">
-                            <span>1. Lexical Tokenisation</span>
-                            <strong style="color: var(--ok);">PASS</strong>
-                        </div>
-                        <div style="padding: 8px; background: var(--bg-elev); border-radius: 6px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between;">
-                            <span>2. ScriptDom Abstract Syntax Tree</span>
-                            <strong style="color: var(--ok);">SELECT Statement</strong>
-                        </div>
-                        <div style="padding: 8px; background: var(--bg-elev); border-radius: 6px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between;">
-                            <span>3. Object Scope Resolution</span>
-                            <strong style="color: var(--ok);">public.orders (Whitelisted)</strong>
-                        </div>
-                        <div style="padding: 8px; background: var(--bg-elev); border-radius: 6px; border: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between;">
-                            <span>4. Pre-execution Audit Write</span>
-                            <strong style="color: var(--ok);">Committed (ID #8492)</strong>
-                        </div>
+                    <div class="lifecycle-artifact mono lifecycle-pipeline">
+                        <div class="pipeline-step"><span>1. Lexical tokenisation</span><strong class="status-text ok">PASS</strong></div>
+                        <div class="pipeline-step"><span>2. ScriptDom AST check</span><strong class="status-text ok">SELECT Statement</strong></div>
+                        <div class="pipeline-step"><span>3. Object scope resolution</span><strong class="status-text ok">public.orders (Allowed)</strong></div>
+                        <div class="pipeline-step"><span>4. Pre-execution audit write</span><strong class="status-text ok">Committed (#8492)</strong></div>
                     </div>
                 </div>
             </div>
+
             <div data-lifecycle-panel="4" hidden>
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 24px; align-items: center;">
+                <div class="lifecycle-panel-grid">
                     <div>
-                        <span class="landing-kicker">STEP 04 IN ACTION</span>
-                        <h3 style="margin: 8px 0 12px; font-size: 1.3rem;">Tamper-Evident Audit Records</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 16px;">
-                            Never wonder who ran what query. Every execution records the user identity, client IP, statement hash, execution duration, and outcome status with non-repudiation guarantees.
+                        <span class="landing-kicker">STEP 04</span>
+                        <h3>Tamper-evident audit records</h3>
+                        <p class="panel-body-copy">
+                            Every execution records the actor identity, client IP, statement fingerprint, execution duration, and outcome status with fail-closed persistence before running against your database.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="badge-chip"><Icon Name="shield" /> Actor Identity</span>
-                            <span class="badge-chip"><Icon Name="terminal" /> Query Fingerprint</span>
-                            <span class="badge-chip"><Icon Name="clock" /> Execution Milliseconds</span>
+                        <div class="panel-chip-row">
+                            <span class="badge-chip"><Icon Name="shield" /> Actor identity</span>
+                            <span class="badge-chip"><Icon Name="terminal" /> Statement hash</span>
+                            <span class="badge-chip"><Icon Name="clock" /> Latency telemetry</span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 10px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 0.76rem; font-family: var(--mono); display: flex; flex-direction: column; gap: 6px;">
-                        <div style="padding: 6px 8px; background: var(--bg-elev); border-radius: 4px; border: 1px solid var(--line); display: flex; justify-content: space-between;">
-                            <span>2026-11-17 18:24:01</span>
-                            <span style="color: var(--ok); font-weight: 700;">ALLOWED</span>
+                    <div class="lifecycle-artifact mono lifecycle-audit-feed">
+                        <div class="audit-entry">
+                            <div class="audit-entry-head"><span>2026-11-17 18:24:01</span><strong class="status-text ok">ALLOWED</strong></div>
+                            <div class="audit-entry-meta">dev_alex · production-pg · 32 ms</div>
+                            <div class="audit-entry-sql">SELECT id, total FROM orders WHERE status = 'shipped'</div>
                         </div>
-                        <div style="color: var(--text-dim); padding-left: 6px;">User: dev_alex · DB: production-pg · 32ms</div>
-                        <div style="color: var(--text-faint); padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">SQL: SELECT id, total FROM orders WHERE ...</div>
-                        
-                        <div style="padding: 6px 8px; background: var(--bg-elev); border-radius: 4px; border: 1px solid var(--line); margin-top: 6px; display: flex; justify-content: space-between;">
-                            <span>2026-11-17 18:21:40</span>
-                            <span style="color: var(--bad); font-weight: 700;">BLOCKED</span>
+                        <div class="audit-entry">
+                            <div class="audit-entry-head"><span>2026-11-17 18:21:40</span><strong class="status-text bad">BLOCKED</strong></div>
+                            <div class="audit-entry-meta">dev_sarah · production-pg · 0 ms</div>
+                            <div class="audit-entry-sql">DROP TABLE temp_audit_logs</div>
                         </div>
-                        <div style="color: var(--text-dim); padding-left: 6px;">User: dev_sarah · DB: production-pg · 0ms</div>
-                        <div style="color: var(--text-faint); padding-left: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">SQL: DROP TABLE temp_audit_logs</div>
                     </div>
                 </div>
             </div>
+
             <div class="lifecycle-mobile-controls">
                 <button type="button" class="btn btn-sm" data-lifecycle-prev disabled>
                     <Icon Name="chevron" Style="transform: rotate(180deg);" /> Previous step
@@ -888,26 +685,20 @@
         </div>
     </section>
 
-    <!-- Dynamic Data Masking & Compliance Playground -->
+    <!-- In-Flight Dynamic Data Masking Lab -->
     <section class="landing-section" aria-labelledby="masking-title">
         <div class="landing-section-head">
             <span class="landing-kicker">IN-FLIGHT DATA MASKING</span>
-            <h2 id="masking-title">Compliance without modifying the database.</h2>
-            <p>Automatically redact sensitive PII including credit card numbers, email addresses, and national IDs for PCI-DSS, GDPR, and HIPAA compliance without altering underlying table data.</p>
+            <h2 id="masking-title">Compliance without altering your schema.</h2>
+            <p>Automatically redact card numbers, emails, and medical identifiers in flight for PCI-DSS, GDPR, and HIPAA compliance while underlying database tables stay untouched.</p>
         </div>
 
         <div class="masking-lab" aria-label="Interactive Dynamic Data Masking Lab">
             <div class="masking-lab-header">
                 <div class="masking-presets">
-                    <button type="button" class="mask-preset-btn active" data-mask-preset="pci">
-                        Credit Cards (PCI-DSS)
-                    </button>
-                    <button type="button" class="mask-preset-btn" data-mask-preset="gdpr">
-                        Emails &amp; Names (GDPR)
-                    </button>
-                    <button type="button" class="mask-preset-btn" data-mask-preset="hipaa">
-                        Medical &amp; SSN (HIPAA)
-                    </button>
+                    <button type="button" class="mask-preset-btn active" data-mask-preset="pci">Credit Cards (PCI-DSS)</button>
+                    <button type="button" class="mask-preset-btn" data-mask-preset="gdpr">Emails &amp; Names (GDPR)</button>
+                    <button type="button" class="mask-preset-btn" data-mask-preset="hipaa">Medical &amp; SSN (HIPAA)</button>
                 </div>
 
                 <div class="unmask-switch-container">
@@ -920,88 +711,87 @@
                 </div>
             </div>
 
-            <!-- Comparison Table -->
             <div class="masking-table-wrap">
-                <table class="sim-table" style="font-size: 0.8rem;">
-                <thead>
-                    <tr>
-                        <th>Data Field</th>
-                        <th>Compliance Standard</th>
-                        <th>Storage in Database</th>
-                        <th>Query Gate In-Flight Output</th>
-                    </tr>
-                </thead>
-                <tbody data-mask-body="pci">
-                    <tr>
-                        <td><strong>Primary Account Number</strong></td>
-                        <td>PCI-DSS Requirement 3.4</td>
-                        <td style="font-family: var(--mono); color: var(--text-dim);">4532 8901 2341 4242</td>
-                        <td>
-                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">4532 8901 2341 4242</span>
-                            <span data-mask-val="masked" class="mask-tag">•••• •••• •••• 4242</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><strong>Cardholder CVV / CVC</strong></td>
-                        <td>PCI-DSS Requirement 3.2</td>
-                        <td style="font-family: var(--mono); color: var(--text-dim);">849</td>
-                        <td>
-                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">849</span>
-                            <span data-mask-val="masked" class="mask-tag">••• (Redacted)</span>
-                        </td>
-                    </tr>
-                </tbody>
-                <tbody data-mask-body="gdpr" hidden>
-                    <tr>
-                        <td><strong>Personal Email Address</strong></td>
-                        <td>GDPR Article 32 (Pseudonymisation)</td>
-                        <td style="font-family: var(--mono); color: var(--text-dim);">sarah.connor@@cyber.io</td>
-                        <td>
-                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">sarah.connor@@cyber.io</span>
-                            <span data-mask-val="masked" class="mask-tag">s•••••@@cyber.io</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><strong>Direct Telephone Number</strong></td>
-                        <td>GDPR Right to Privacy</td>
-                        <td style="font-family: var(--mono); color: var(--text-dim);">+1 (415) 555-0199</td>
-                        <td>
-                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">+1 (415) 555-0199</span>
-                            <span data-mask-val="masked" class="mask-tag">+1 (•••) •••-0199</span>
-                        </td>
-                    </tr>
-                </tbody>
-                <tbody data-mask-body="hipaa" hidden>
-                    <tr>
-                        <td><strong>Social Security Number</strong></td>
-                        <td>HIPAA Privacy Rule 45 CFR 164.514</td>
-                        <td style="font-family: var(--mono); color: var(--text-dim);">987-65-4321</td>
-                        <td>
-                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">987-65-4321</span>
-                            <span data-mask-val="masked" class="mask-tag">•••-••-4321</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><strong>Medical Record Number</strong></td>
-                        <td>HIPAA Safe Harbor De-identification</td>
-                        <td style="font-family: var(--mono); color: var(--text-dim);">MRN-849204-X</td>
-                        <td>
-                            <span data-mask-val="unmasked" hidden style="font-family: var(--mono); color: var(--text);">MRN-849204-X</span>
-                            <span data-mask-val="masked" class="mask-tag">MRN-••••••-X</span>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+                <table class="qg-data-table masking-table">
+                    <thead>
+                        <tr>
+                            <th>Data Field</th>
+                            <th>Compliance Standard</th>
+                            <th>Storage in Database</th>
+                            <th>Query Gate In-Flight Output</th>
+                        </tr>
+                    </thead>
+                    <tbody data-mask-body="pci">
+                        <tr>
+                            <td><strong>Primary Account Number</strong></td>
+                            <td>PCI-DSS Requirement 3.4</td>
+                            <td class="mono muted-cell">4532 8901 2341 4242</td>
+                            <td>
+                                <span data-mask-val="unmasked" hidden class="mono">4532 8901 2341 4242</span>
+                                <span data-mask-val="masked" class="mask-tag">•••• •••• •••• 4242</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>Cardholder CVV / CVC</strong></td>
+                            <td>PCI-DSS Requirement 3.2</td>
+                            <td class="mono muted-cell">849</td>
+                            <td>
+                                <span data-mask-val="unmasked" hidden class="mono">849</span>
+                                <span data-mask-val="masked" class="mask-tag">••• (Redacted)</span>
+                            </td>
+                        </tr>
+                    </tbody>
+                    <tbody data-mask-body="gdpr" hidden>
+                        <tr>
+                            <td><strong>Personal Email Address</strong></td>
+                            <td>GDPR Article 32 (Pseudonymisation)</td>
+                            <td class="mono muted-cell">sarah.connor@@cyber.io</td>
+                            <td>
+                                <span data-mask-val="unmasked" hidden class="mono">sarah.connor@@cyber.io</span>
+                                <span data-mask-val="masked" class="mask-tag">s•••••@@cyber.io</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>Direct Telephone Number</strong></td>
+                            <td>GDPR Right to Privacy</td>
+                            <td class="mono muted-cell">+1 (415) 555-0199</td>
+                            <td>
+                                <span data-mask-val="unmasked" hidden class="mono">+1 (415) 555-0199</span>
+                                <span data-mask-val="masked" class="mask-tag">+1 (•••) •••-0199</span>
+                            </td>
+                        </tr>
+                    </tbody>
+                    <tbody data-mask-body="hipaa" hidden>
+                        <tr>
+                            <td><strong>Social Security Number</strong></td>
+                            <td>HIPAA Privacy Rule 45 CFR 164.514</td>
+                            <td class="mono muted-cell">987-65-4321</td>
+                            <td>
+                                <span data-mask-val="unmasked" hidden class="mono">987-65-4321</span>
+                                <span data-mask-val="masked" class="mask-tag">•••-••-4321</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>Medical Record Number</strong></td>
+                            <td>HIPAA Safe Harbor De-identification</td>
+                            <td class="mono muted-cell">MRN-849204-X</td>
+                            <td>
+                                <span data-mask-val="unmasked" hidden class="mono">MRN-849204-X</span>
+                                <span data-mask-val="masked" class="mask-tag">MRN-••••••-X</span>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </section>
 
-    <!-- Interactive Audiences & Responsibilities -->
+    <!-- Built for Teams -->
     <section class="landing-section" aria-labelledby="audiences-title">
         <div class="landing-section-head">
             <span class="landing-kicker">BUILT FOR TEAMS</span>
-            <h2 id="audiences-title">A shared workflow, different responsibilities.</h2>
-            <p>Engineers get an agile SQL workspace while security teams and administrators retain total oversight.</p>
+            <h2 id="audiences-title">One shared workflow, clear boundaries.</h2>
+            <p>Engineers work in a fast SQL workspace while security teams, DBAs, and auditors keep complete governance and visibility.</p>
         </div>
 
         <div class="persona-tabs" role="tablist" aria-label="Team personas">
@@ -1037,81 +827,85 @@
 
         <div class="persona-panel">
             <div data-persona-panel="developers">
-                <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
+                <div class="persona-panel-grid">
                     <div>
-                        <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Frictionless SQL with Autocomplete and Visual Plans</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 14px;">
-                            Developers do not want to fill out ticket queues just to inspect an order record or run a SELECT statement. Query Gate provides an integrated Monaco SQL workspace with autocomplete, tab management, and instant explain plan analysis.
+                        <h3>Frictionless SQL with autocomplete and visual plans</h3>
+                        <p class="panel-body-copy">
+                            Developers do not need to wait on ticket queues to inspect an order record or debug a query. Query Gate provides an integrated Monaco SQL workspace with schema IntelliSense, persistent tabs, and instant explain plan analysis.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <div class="panel-chip-row">
                             <span class="badge-chip"><Icon Name="terminal" /> Monaco Editor</span>
                             <span class="badge-chip"><Icon Name="activity" /> Visual Explain</span>
-                            <span class="badge-chip"><Icon Name="download" /> Export to CSV &amp; Excel</span>
+                            <span class="badge-chip"><Icon Name="download" /> CSV &amp; Excel exports</span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 0.8rem; line-height: 1.5;">
-                        <strong style="color: var(--brand-ink); display: block; margin-bottom: 6px;">Key Developer Advantage:</strong>
-                        <span>No database credentials stored in local environments or shared in Slack channels. Simply open the browser, select a database, and execute allowed queries.</span>
+                    <div class="persona-callout">
+                        <strong>Key developer advantage</strong>
+                        <span>No database credentials stored in local dotfiles or shared in chat. Open the browser, pick an approved target, and execute permitted SQL.</span>
                     </div>
                 </div>
             </div>
+
             <div data-persona-panel="qa" hidden>
-                <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
+                <div class="persona-panel-grid">
                     <div>
-                        <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Inspect Test Records with Self-Service Access Requests</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 14px;">
-                            QA teams can quickly verify application state, examine staging databases, and submit access requests for temporary elevated privileges during release testing cycles.
+                        <h3>Inspect test records with self-service access requests</h3>
+                        <p class="panel-body-copy">
+                            QA engineers can verify application state, inspect staging databases, and request temporary elevated privileges during release testing cycles with automatic expiry.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="badge-chip"><Icon Name="check" /> Safe Read Access</span>
-                            <span class="badge-chip"><Icon Name="clock" /> Time-Window Access</span>
-                            <span class="badge-chip"><Icon Name="key" /> One-Click Access Request</span>
+                        <div class="panel-chip-row">
+                            <span class="badge-chip"><Icon Name="check" /> Safe read access</span>
+                            <span class="badge-chip"><Icon Name="clock" /> Time-window grants</span>
+                            <span class="badge-chip"><Icon Name="key" /> Self-service requests</span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 0.8rem; line-height: 1.5;">
-                        <strong style="color: var(--brand-ink); display: block; margin-bottom: 6px;">Key QA Advantage:</strong>
-                        <span>Eliminates the risk of accidental destructive statements wiping test environments during automated and manual verification cycles.</span>
+                    <div class="persona-callout">
+                        <strong>Key QA advantage</strong>
+                        <span>Eliminates the risk of accidental destructive statements wiping shared staging environments during manual or automated test runs.</span>
                     </div>
                 </div>
             </div>
+
             <div data-persona-panel="admins" hidden>
-                <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
+                <div class="persona-panel-grid">
                     <div>
-                        <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Centralized Connection Management &amp; Approvals</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 14px;">
-                            DBAs and DevOps managers can manage connection strings in one hardened location, review pending access requests, and enforce role-based access matrix rules across all four database engines.
+                        <h3>Centralized connection management and approvals</h3>
+                        <p class="panel-body-copy">
+                            DBAs and platform engineers store encrypted connection strings in one hardened control plane, review access requests, and enforce role-based access rules across all four database engines.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="badge-chip"><Icon Name="cog" /> Central Secrets</span>
-                            <span class="badge-chip"><Icon Name="shield" /> Object Scopes</span>
-                            <span class="badge-chip"><Icon Name="lock" /> WebAuthn Passkeys</span>
+                        <div class="panel-chip-row">
+                            <span class="badge-chip"><Icon Name="cog" /> Encrypted secrets</span>
+                            <span class="badge-chip"><Icon Name="shield" /> Object scoping</span>
+                            <span class="badge-chip"><Icon Name="lock" /> WebAuthn passkeys</span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 0.8rem; line-height: 1.5;">
-                        <strong style="color: var(--brand-ink); display: block; margin-bottom: 6px;">Key Admin Advantage:</strong>
-                        <span>Instantly revoke access across all systems with a single click, without having to change database passwords on live database servers.</span>
+                    <div class="persona-callout">
+                        <strong>Key admin advantage</strong>
+                        <span>Revoke user access across every connected database in one click without rotating live database passwords.</span>
                     </div>
                 </div>
             </div>
+
             <div data-persona-panel="auditors" hidden>
-                <div style="display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 24px; align-items: center;">
+                <div class="persona-panel-grid">
                     <div>
-                        <h3 style="font-size: 1.25rem; margin-bottom: 10px;">Zero-Trust Audit Logs &amp; SOC 2 Compliance</h3>
-                        <p style="color: var(--text-dim); line-height: 1.6; margin-bottom: 14px;">
-                            Compliance officers and external auditors can view complete query records, actor timestamps, and permission matrix snapshots without requiring direct read permissions to business database tables.
+                        <h3>Zero-trust audit logs and compliance readiness</h3>
+                        <p class="panel-body-copy">
+                            Compliance officers and external auditors inspect complete query records, actor timestamps, and access matrix snapshots without needing direct read access to business tables.
                         </p>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                            <span class="badge-chip"><Icon Name="list" /> Comprehensive Trails</span>
-                            <span class="badge-chip"><Icon Name="shield" /> SOC 2 / HIPAA Ready</span>
-                            <span class="badge-chip"><Icon Name="lock" /> Immutable Storage</span>
+                        <div class="panel-chip-row">
+                            <span class="badge-chip"><Icon Name="list" /> Comprehensive trails</span>
+                            <span class="badge-chip"><Icon Name="shield" /> SOC 2 / HIPAA ready</span>
+                            <span class="badge-chip"><Icon Name="lock" /> Pre-execution logs</span>
                         </div>
                     </div>
-                    <div style="padding: 16px; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line); font-size: 0.8rem; line-height: 1.5;">
-                        <strong style="color: var(--brand-ink); display: block; margin-bottom: 6px;">Key Auditor Advantage:</strong>
-                        <span>Pre-execution audit logging ensures no statement can touch the database without first writing a permanent audit record into PostgreSQL storage.</span>
+                    <div class="persona-callout">
+                        <strong>Key auditor advantage</strong>
+                        <span>Fail-closed audit logging guarantees no statement can reach the target engine without first writing a permanent audit record.</span>
                     </div>
                 </div>
             </div>
+
             <div class="persona-mobile-controls">
                 <button type="button" class="btn btn-sm" data-persona-prev disabled>
                     <Icon Name="chevron" Style="transform: rotate(180deg);" /> Previous role
@@ -1124,201 +918,179 @@
         </div>
     </section>
 
-    <!-- Comprehensive Feature Grid -->
+    <!-- Curated Enterprise Pillars + Complete Capability Directory -->
     <section class="landing-features" aria-labelledby="features-title">
         <div class="landing-section-head">
-            <span class="landing-kicker">CONTROL WITHOUT THE FRICTION</span>
-            <h2 id="features-title">Enterprise features for every modern stack.</h2>
-            <p>Designed for organizations that require strict security, compliance oversight, and high developer productivity.</p>
+            <span class="landing-kicker">ENTERPRISE CAPABILITIES</span>
+            <h2 id="features-title">Built for strict governance and fast engineering.</h2>
+            <p>Everything required to replace shared database credentials and ad-hoc client tools with a unified control plane.</p>
         </div>
+
         <div class="landing-feature-grid">
+            <article class="landing-feature">
+                <div class="landing-feature-header">
+                    <span class="landing-feature-icon"><Icon Name="shield" /></span>
+                    <h3>Fail-closed AST SQL gate</h3>
+                </div>
+                <p>Every statement is parsed in memory with Microsoft ScriptDom and dialect normalizers, validating statement types and object scopes before transmission.</p>
+            </article>
+            <article class="landing-feature">
+                <div class="landing-feature-header">
+                    <span class="landing-feature-icon"><Icon Name="lock" /></span>
+                    <h3>Dynamic masking &amp; PII discovery</h3>
+                </div>
+                <p>Scan schemas against 11 compliance standards (GDPR, HIPAA, PCI-DSS, SOC 2) and redact sensitive columns in flight unless UNMASK is granted.</p>
+            </article>
+            <article class="landing-feature">
+                <div class="landing-feature-header">
+                    <span class="landing-feature-icon"><Icon Name="list" /></span>
+                    <h3>Tamper-evident auditing</h3>
+                </div>
+                <p>Pre-execution audit writes guarantee every allowed or blocked statement is persisted with actor identity, client IP, query hash, and timing.</p>
+            </article>
             <article class="landing-feature">
                 <div class="landing-feature-header">
                     <span class="landing-feature-icon"><Icon Name="grid" /></span>
                     <h3>Multi-tenant workspaces</h3>
                 </div>
-                <p>Isolate databases, audit trails, and configurations per tenant with path-prefix routing and custom domain mapping.</p>
-            </article>
-            <article class="landing-feature flagship">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="shield" /></span>
-                    <h3>Permission-gated SQL</h3>
-                </div>
-                <p>Every SQL statement is parsed with Microsoft ScriptDom in memory and validated against effective permissions before transmission.</p>
+                <p>Isolate databases, permissions, and audit trails per tenant with path-prefix routing (<code>/t/slug</code>) and custom domain mapping.</p>
             </article>
             <article class="landing-feature">
                 <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="db" /></span>
-                    <h3>Granular object scoping</h3>
+                    <span class="landing-feature-icon"><Icon Name="key" /></span>
+                    <h3>Enterprise OIDC SSO &amp; Passkeys</h3>
                 </div>
-                <p>Control access at database, schema, table, and view levels with role-specific whitelists and blacklists.</p>
-            </article>
-            <article class="landing-feature flagship">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="lock" /></span>
-                    <h3>Dynamic data masking</h3>
-                </div>
-                <p>In-flight redaction protects card numbers, emails, and medical identifiers for HIPAA, GDPR, and PCI-DSS compliance.</p>
+                <p>Federate sign-in with Okta, Microsoft Entra ID, Keycloak, or Auth0, alongside WebAuthn passkeys and TOTP two-factor authentication.</p>
             </article>
             <article class="landing-feature">
                 <div class="landing-feature-header">
                     <span class="landing-feature-icon"><Icon Name="sparkles" /></span>
-                    <h3>BYOAI query assistant</h3>
+                    <h3>BYOAI assistant &amp; DAG plans</h3>
                 </div>
-                <p>Bring your own AI (OpenAI, Gemini, Claude, local Ollama) for natural language queries, error fixes, and plan advice, with zero data leakage and AST gate guardrails.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="grid" /></span>
-                    <h3>Interactive ER diagrams</h3>
-                </div>
-                <p>Explore relational schemas visually with focused 1-2 hop neighborhood rendering, draggable table cards, dynamic connectors, and instant query generation.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="shield" /></span>
-                    <h3>Enterprise OIDC SSO</h3>
-                </div>
-                <p>Federate authentication with Okta, Microsoft Entra ID, Keycloak, or Auth0, enforcing strict authorized-only access and fail-closed audit logging.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="activity" /></span>
-                    <h3>Visual DAG explain plans</h3>
-                </div>
-                <p>Inspect query execution plans as interactive operator trees (DAG), highlighting bottleneck operations, scan warnings, and cost percentages.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="download" /></span>
-                    <h3>Multi-format export</h3>
-                </div>
-                <p>Export results directly to CSV, Excel (.xlsx, .xlsb), JSON, Markdown, or runnable SQL INSERT scripts.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="clock" /></span>
-                    <h3>Access on your terms</h3>
-                </div>
-                <p>Manage role and user grants, review access approval requests, and enforce temporary expiring access windows.</p>
-            </article>
-            <article class="landing-feature flagship">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="list" /></span>
-                    <h3>Accountability built in</h3>
-                </div>
-                <p>Fail-closed architecture guarantees a persistent audit row write before any statement reaches the database engine.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="terminal" /></span>
-                    <h3>Monaco SQL workspace</h3>
-                </div>
-                <p>Explore database objects, write queries with autocomplete, and manage multiple query tabs in one unified interface.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="edit" /></span>
-                    <h3>Form Mode and parameterized queries</h3>
-                </div>
-                <p>Auto-detect parameters (:id, @@startDate, {{status}}) and transform complex SQL queries into user-friendly data entry forms for non-technical team members.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="search" /></span>
-                    <h3>Global command palette (Cmd+K)</h3>
-                </div>
-                <p>Instant keyboard-first navigation across all workspace routes, direct database connections, and operational settings from anywhere in the app.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="activity" /></span>
-                    <h3>1-Click visual charting</h3>
-                </div>
-                <p>Turn tabular query results into clean, interactive SVG Bar, Line, Area, or Donut charts with customizable category and metric columns.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="users" /></span>
-                    <h3>Team query library and snippets</h3>
-                </div>
-                <p>Save, categorize, and share SQL queries across teams and workspaces with instant 1-click loading and permission-aware management.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="alert" /></span>
-                    <h3>Production safeguards and watermarks</h3>
-                </div>
-                <p>Protect production databases with editor watermark overlays, high-visibility banners, and explicit safety confirmation modals for destructive write statements.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="search" /></span>
-                    <h3>Automated schema PII discovery</h3>
-                </div>
-                <p>Scan database tables against 11 compliance standards (GDPR, HIPAA, PCI-DSS, SOC 2) to identify unprotected sensitive columns with 1-click masking rule creation.</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="table" /></span>
-                    <h3>Results grid overhaul</h3>
-                </div>
-                <p>Interactive column resizing, slide-out cell inspector drawer with JSON and XML auto-formatting, and sticky aggregate statistics (Sum, Avg, Min, Max).</p>
-            </article>
-            <article class="landing-feature">
-                <div class="landing-feature-header">
-                    <span class="landing-feature-icon"><Icon Name="lock" /></span>
-                    <h3>Passkeys and 2FA</h3>
-                </div>
-                <p>Sign in with WebAuthn passkeys or TOTP authenticator apps for modern, phishing-resistant security.</p>
+                <p>Connect OpenAI, Gemini, Claude, or local Ollama for natural-language SQL and error fixes bounded by AST gates, plus visual DAG explain plans.</p>
             </article>
         </div>
-    </section>
 
-    <!-- Deployment Guides -->
-    <section class="landing-section landing-start" aria-labelledby="start-title">
-        <div class="landing-section-head">
-            <span class="landing-kicker">GET STARTED</span>
-            <h2 id="start-title">Deploy Query Gate anywhere.</h2>
-            <p>Query Gate runs wherever .NET 10 and PostgreSQL are supported. Pick a deployment target below to view setup instructions.</p>
-        </div>
-        <div class="landing-link-list" aria-label="Deployment guides">
-            <a href="/documentation#docker">Docker container</a>
-            <a href="/documentation#iis">Windows IIS</a>
-            <a href="/documentation#azure">Azure App Service</a>
-            <a href="/documentation#linux">Linux server (systemd)</a>
-        </div>
-    </section>
-
-    <!-- Project Information and Security Scope -->
-    <section class="landing-section landing-info-grid" aria-label="Project information">
-        <article class="landing-info-card">
-            <span class="landing-kicker">OPEN SOURCE</span>
-            <h2>Built for the community.</h2>
-            <p>Explore the source code, review security implementations, report issues, or contribute new database providers.</p>
-            <div class="landing-link-list">
-                <a href="https://github.com/arjunreddy-001/query-gate">GitHub repository</a>
-                <a href="https://github.com/arjunreddy-001/query-gate/issues">Issues</a>
-                <a href="https://github.com/arjunreddy-001/query-gate/blob/main/CONTRIBUTING.md">Contributing</a>
-                <a href="https://github.com/arjunreddy-001/query-gate/blob/main/LICENSE">MIT License</a>
-                <a href="https://arjunreddy.in" target="_blank" rel="noopener">Portfolio (arjunreddy.in)</a>
-            </div>
-        </article>
-        <article class="landing-info-card">
-            <span class="landing-kicker">SECURITY AND SCOPE</span>
-            <h2>Guardrails with least privilege.</h2>
-            <p>Application-level permissions complement native database permissions. Use dedicated least-privilege accounts, enforced TLS, and protected connection strings.</p>
-            <div class="landing-scope-box">
-                <strong>Capabilities and guardrails:</strong>
+        <div class="capability-matrix" aria-label="Full platform capabilities">
+            <div class="capability-col">
+                <h4><Icon Name="terminal" /> SQL Workspace</h4>
                 <ul>
-                    <li>Runs on .NET 10 and PostgreSQL. Supports PostgreSQL, SQL Server, MySQL, and MariaDB targets.</li>
-                    <li>Granular object-level scoping and role inclusion/exclusion boundaries.</li>
-                    <li>Dynamic PII data masking (HIPAA, GDPR, PCI-DSS, SOC 2).</li>
-                    <li>Multi-format exports: CSV, Excel (.xlsx, .xlsb), JSON, Markdown, and SQL INSERT.</li>
-                    <li>Fail-closed audit-first query pipeline and Monaco editor workspace.</li>
+                    <li>Monaco editor with schema IntelliSense and multi-tab persistence</li>
+                    <li>Interactive ER diagrams with 1 to 2 hop neighborhood focus</li>
+                    <li>Form Mode and parameterized query runner (<code>:id</code>, <code>@@date</code>, <code>{{status}}</code>)</li>
+                    <li>Resizable results grid, cell inspector drawer, and aggregate stats</li>
                 </ul>
             </div>
-            <a href="/documentation#configuration">Read deployment and security guidance</a>
+            <div class="capability-col">
+                <h4><Icon Name="bar-chart" /> Visualization &amp; Exports</h4>
+                <ul>
+                    <li>1-Click SVG Bar, Line, Area, and Donut charting from query results</li>
+                    <li>Multi-format export to CSV, Excel (.xlsx, .xlsb), JSON, Markdown, and SQL INSERT</li>
+                    <li>Team query library and reusable snippet sharing</li>
+                    <li>Global command palette (<code>Cmd+K</code> / <code>Ctrl+K</code>)</li>
+                </ul>
+            </div>
+            <div class="capability-col">
+                <h4><Icon Name="shield" /> Governance &amp; Safeguards</h4>
+                <ul>
+                    <li>Granular database, schema, table, and view whitelists and blacklists</li>
+                    <li>Self-service access requests with approval queues and expiring time windows</li>
+                    <li>Production environment watermarks, banners, and write confirmation modals</li>
+                    <li>Role-based access matrix with full snapshot visibility</li>
+                </ul>
+            </div>
+            <div class="capability-col">
+                <h4><Icon Name="arrow-up-circle" /> Operations &amp; Platform</h4>
+                <ul>
+                    <li>Automated in-app updates from GitHub Releases with health-check rollback</li>
+                    <li>Scheduled maintenance windows with live user banners</li>
+                    <li>Single-command Linux install with Docker, PostgreSQL 17, and Caddy HTTPS</li>
+                    <li>Built on .NET 10 with SQL Server, PostgreSQL, MySQL, and MariaDB providers</li>
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <!-- Deployment Options -->
+    <section class="landing-section" aria-labelledby="start-title">
+        <div class="landing-section-head">
+            <span class="landing-kicker">DEPLOYMENT</span>
+            <h2 id="start-title">Deploy Query Gate on your infrastructure.</h2>
+            <p>Install in one command on Linux with automated in-app updates, or run anywhere .NET 10 and PostgreSQL are supported.</p>
+        </div>
+
+        <div class="landing-deploy-grid" aria-label="Deployment guides">
+            <a class="landing-deploy-card featured" href="/documentation#docker">
+                <div class="landing-deploy-top">
+                    <span class="landing-deploy-icon"><Icon Name="layers" /></span>
+                    <span class="landing-deploy-badge">Recommended</span>
+                </div>
+                <h3>Docker &amp; Linux install</h3>
+                <p>Single-command Linux setup or Docker Compose with PostgreSQL 17 and optional Caddy HTTPS.</p>
+                <span class="landing-deploy-link">View Docker guide <Icon Name="chevron" /></span>
+            </a>
+            <a class="landing-deploy-card" href="/documentation#linux">
+                <div class="landing-deploy-top">
+                    <span class="landing-deploy-icon"><Icon Name="terminal" /></span>
+                </div>
+                <h3>Linux server (systemd)</h3>
+                <p>Run natively as a hardened systemd service behind Nginx or Caddy reverse proxy.</p>
+                <span class="landing-deploy-link">View Linux guide <Icon Name="chevron" /></span>
+            </a>
+            <a class="landing-deploy-card" href="/documentation#azure">
+                <div class="landing-deploy-top">
+                    <span class="landing-deploy-icon"><Icon Name="hard-drive" /></span>
+                </div>
+                <h3>Azure App Service</h3>
+                <p>Managed cloud hosting paired with Azure Database for PostgreSQL and Key Vault secrets.</p>
+                <span class="landing-deploy-link">View Azure guide <Icon Name="chevron" /></span>
+            </a>
+            <a class="landing-deploy-card" href="/documentation#iis">
+                <div class="landing-deploy-top">
+                    <span class="landing-deploy-icon"><Icon Name="cog" /></span>
+                </div>
+                <h3>Windows IIS</h3>
+                <p>Deploy on Windows Server with the .NET 10 Hosting Bundle and Windows Authentication support.</p>
+                <span class="landing-deploy-link">View IIS guide <Icon Name="chevron" /></span>
+            </a>
+        </div>
+    </section>
+
+    <!-- Security Posture & Open Source -->
+    <section class="landing-section landing-info-grid" id="security-posture" aria-label="Security posture and open source">
+        <article class="landing-info-card">
+            <span class="landing-kicker">SECURITY POSTURE</span>
+            <h2>Guardrails with least privilege.</h2>
+            <p>Application-level controls complement native database roles. Pair Query Gate with dedicated least-privilege database service accounts, enforced TLS, and encrypted secret storage.</p>
+            <ul class="landing-check-list">
+                <li><Icon Name="check" /> Fail-closed ScriptDom AST inspection before any database round-trip</li>
+                <li><Icon Name="check" /> Pre-execution audit log persistence before statement execution</li>
+                <li><Icon Name="check" /> AES-256 encrypted connection strings with zero client exposure</li>
+                <li><Icon Name="check" /> In-flight PII masking across 11 compliance frameworks</li>
+            </ul>
+            <a class="landing-inline-link" href="/documentation#configuration">Read deployment and security guidance <Icon Name="chevron" /></a>
+        </article>
+
+        <article class="landing-info-card">
+            <span class="landing-kicker">OPEN SOURCE</span>
+            <h2>Transparent by design.</h2>
+            <p>Inspect the AST gate, review encryption and auditing internals, report issues, or contribute new database providers under the MIT License.</p>
+            <div class="landing-link-list">
+                <a href="https://github.com/arjunreddy-001/query-gate" target="_blank" rel="noopener"><Icon Name="github" /> GitHub repository</a>
+                <a href="https://github.com/arjunreddy-001/query-gate/issues" target="_blank" rel="noopener"><Icon Name="alert" /> Issues</a>
+                <a href="https://github.com/arjunreddy-001/query-gate/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener"><Icon Name="users" /> Contributing</a>
+                <a href="https://github.com/arjunreddy-001/query-gate/blob/main/LICENSE" target="_blank" rel="noopener"><Icon Name="file" /> MIT License</a>
+                <a href="https://arjunreddy.in" target="_blank" rel="noopener"><Icon Name="user" /> arjunreddy.in</a>
+            </div>
+            <div class="landing-bottom-cta">
+                <AuthorizeView>
+                    <Authorized><a class="btn btn-primary" href="/query">Open query workspace <Icon Name="chevron" /></a></Authorized>
+                    <NotAuthorized>
+                        <a class="btn btn-primary" href="@(hasUsers ? "/Account/Login" : "/Account/Setup")">@(hasUsers ? "Sign in to Query Gate" : "Set up Query Gate") <Icon Name="chevron" /></a>
+                    </NotAuthorized>
+                </AuthorizeView>
+                <a class="btn" href="/documentation">Read documentation</a>
+            </div>
         </article>
     </section>
 </div>

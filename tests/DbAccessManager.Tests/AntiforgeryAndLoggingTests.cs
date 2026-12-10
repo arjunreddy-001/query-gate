@@ -160,6 +160,9 @@ public class AntiforgeryAndLoggingTests
         services.AddSingleton<AuditService>();
         services.AddSingleton<AppLogService>();
         services.AddSingleton<UserProfileEvents>();
+        services.AddSingleton(new AppVersionInfo("0.1.0"));
+        services.AddSingleton<PlatformStateEvents>();
+        services.AddSingleton<PlatformUpdateService>();
         services.AddSingleton<PermissionService>();
         services.AddSingleton<AccessConfigurationService>();
         services.AddSingleton<WebhookService>();

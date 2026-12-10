@@ -4,7 +4,15 @@ Blazor Server (.NET 10) tool that brokers governed access to SQL Server, Postgre
 
 ## Run
 
-For IIS, Azure App Service, Linux and Docker, see the [deployment guide](./docs/DEPLOYMENT.md). The application also provides a public homepage and documentation at `/documentation`.
+### Single-Command Linux Server Install (Recommended)
+
+```bash
+curl -sSL https://raw.githubusercontent.com/arjunreddy-001/query-gate/main/scripts/install.sh | sudo bash
+```
+
+Pass `--domain querygate.example.com` for automatic Caddy HTTPS. See [docs/INSTALL-AND-UPDATES.md](./docs/INSTALL-AND-UPDATES.md) for single-command installation and in-app SuperAdmin updates, and [docs/VERSIONING-AND-RELEASES.md](./docs/VERSIONING-AND-RELEASES.md) for automatic SemVer releases.
+
+For IIS, Azure App Service, Linux and Docker from source, see the [deployment guide](./docs/DEPLOYMENT.md). The application also provides a public homepage and documentation at `/documentation`.
 
 ### PowerShell (Windows)
 

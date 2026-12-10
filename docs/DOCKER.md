@@ -2,6 +2,11 @@
 
 The Compose setup runs Query Gate with sensible defaults so it works out-of-the-box for local evaluation, container environments, or production deployments.
 
+> **Single-command VPS install:** To install pre-built GHCR images with automatic secret generation, optional Caddy HTTPS, and in-app SuperAdmin updates, see [INSTALL-AND-UPDATES.md](./INSTALL-AND-UPDATES.md):
+> ```bash
+> curl -sSL https://raw.githubusercontent.com/arjunreddy-001/query-gate/main/scripts/install.sh | sudo bash
+> ```
+
 ## Quickstart (Zero Configuration)
 
 You only need Docker Engine with Docker Compose installed.

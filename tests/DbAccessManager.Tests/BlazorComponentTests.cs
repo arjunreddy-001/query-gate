@@ -1,4 +1,7 @@
+using System.Net;
 using System.Security.Claims;
+using System.Text;
+using System.Text.Json;
 using Bunit;
 using DbAccessManager.Components.Account.Pages;
 using DbAccessManager.Components.Account.Shared;
@@ -61,6 +64,8 @@ public class BlazorComponentTests : BunitContext
     [InlineData("zap")]
     [InlineData("hard-drive")]
     [InlineData("rotate-ccw")]
+    [InlineData("arrow-up-circle")]
+    [InlineData("tag")]
     public void Icon_WorkspacePanelIcons_RenderSvgGeometry(string iconName)
     {
         var cut = Render<Icon>(parameters => parameters
@@ -434,6 +439,186 @@ public class BlazorComponentTests : BunitContext
         var activeUsersLink = sidebar.QuerySelector(".nav-sub a[href='admin/users']");
         Assert.NotNull(activeUsersLink);
         Assert.Contains("active", activeUsersLink!.ClassList);
+
+        Assert.Null(sidebar.QuerySelector("a[href='platform/updates']"));
+        Assert.NotNull(sidebar.QuerySelector("a[href='platform/settings']"));
+        Assert.Contains("v0.1.0", sidebar.TextContent);
+        Assert.DoesNotContain("@VersionInfo", sidebar.TextContent);
+    }
+
+    [Fact]
+    public async Task MainLayout_ShowsScheduledMaintenanceBanner_ToUsers_WhenUpdateScheduled()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options;
+        var acmeId = Guid.NewGuid();
+        await using (var initDb = new ApplicationDbContext(options))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            initDb.Users.Add(new ApplicationUser { Id = "dev-1", UserName = "dev@example.com", Email = "dev@example.com", DisplayName = "Developer" });
+            initDb.Tenants.Add(new Tenant { Id = acmeId, Name = "Acme Corp", Slug = "acme", IsActive = true });
+            initDb.PlatformUpdateJobs.Add(new PlatformUpdateJob
+            {
+                FromVersion = "0.1.0",
+                TargetVersion = "0.2.0",
+                Status = UpdateJobStatus.Scheduled,
+                TriggerMode = "Scheduled",
+                ScheduledForUtc = DateTimeOffset.UtcNow.AddHours(1),
+                ScheduledBannerMessage = "Scheduled upgrade to v0.2.0 tonight.",
+                RequestedByUserId = "super-1",
+                RequestedByEmail = "super@example.com"
+            });
+            await initDb.SaveChangesAsync();
+        }
+
+        RegisterLayoutServices(options, "dev-1", "dev@example.com", Roles.Developer, acmeId, "acme", "Acme Corp");
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        var cut = Render<MainLayout>(p => p.Add(x => x.Body, builder => builder.AddContent(0, "Workspace Body")));
+
+        cut.WaitForAssertion(() => Assert.Contains("Scheduled Maintenance:", cut.Markup));
+        Assert.Contains("Scheduled upgrade to v0.2.0 tonight.", cut.Markup);
+        Assert.Contains("Workspace Body", cut.Markup);
+        Assert.Null(cut.Find("aside#app-navigation").QuerySelector("a[href='platform/updates']"));
+    }
+
+    [Fact]
+    public void PlatformSettingsPage_RequiresSuperAdminRole()
+    {
+        var authAttr = typeof(DbAccessManager.Components.Pages.Admin.Platform.Settings)
+            .GetCustomAttributes(typeof(Microsoft.AspNetCore.Authorization.AuthorizeAttribute), inherit: true)
+            .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>()
+            .FirstOrDefault();
+
+        Assert.NotNull(authAttr);
+        Assert.Equal(Roles.SuperAdmin, authAttr!.Roles);
+    }
+
+    private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(responder(request));
+    }
+
+    private sealed class StubHttpFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
+    }
+
+    [Fact]
+    public async Task PlatformUpdatesPanel_ListsOnlyUpgrades_UsesDropdown_ShowsDisclaimer_AndScrollContainers()
+    {
+        await using var conn = new SqliteConnection("Data Source=:memory:");
+        await conn.OpenAsync();
+        var options = new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlite(conn).Options;
+        await using (var initDb = new ApplicationDbContext(options))
+        {
+            await initDb.Database.EnsureCreatedAsync();
+            initDb.PlatformUpdateJobs.Add(new PlatformUpdateJob
+            {
+                FromVersion = "0.0.9",
+                TargetVersion = "0.1.0",
+                Status = UpdateJobStatus.Succeeded,
+                TriggerMode = "Immediate",
+                RequestedByUserId = "super-1",
+                RequestedByEmail = "super@example.com",
+                StartedAt = DateTimeOffset.UtcNow.AddDays(-1),
+                CompletedAt = DateTimeOffset.UtcNow.AddDays(-1).AddMinutes(2)
+            });
+            await initDb.SaveChangesAsync();
+        }
+
+        var releasesJson = JsonSerializer.Serialize(new object[]
+        {
+            new { tag_name = "v0.2.0", name = "Query Gate v0.2.0", body = "Upgrade release", html_url = "https://github.test/0.2.0", published_at = DateTimeOffset.UtcNow, prerelease = false, draft = false },
+            new { tag_name = "v0.1.0", name = "Query Gate v0.1.0", body = "Current release", html_url = "https://github.test/0.1.0", published_at = DateTimeOffset.UtcNow.AddDays(-3), prerelease = false, draft = false },
+            new { tag_name = "v0.0.9", name = "Query Gate v0.0.9", body = "Old downgrade", html_url = "https://github.test/0.0.9", published_at = DateTimeOffset.UtcNow.AddDays(-10), prerelease = false, draft = false }
+        });
+
+        var stubHandler = new StubHttpHandler(req =>
+        {
+            if (req.RequestUri!.AbsoluteUri.Contains("releases"))
+            {
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(releasesJson, Encoding.UTF8, "application/json")
+                };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var cfg = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Encryption:Key"] = Convert.ToBase64String(new byte[32]),
+                ["Updates:ReleasesUrl"] = "https://api.github.test/releases"
+            })
+            .Build();
+
+        RegisterLayoutServices(
+            options,
+            "super-1",
+            "super@example.com",
+            Roles.SuperAdmin,
+            Guid.Empty,
+            "platform",
+            "Platform Administration",
+            configOverride: cfg,
+            httpFactoryOverride: new StubHttpFactory(stubHandler));
+        Services.AddSingleton(new ClientInfo());
+
+        var cut = Render<DbAccessManager.Components.Pages.Admin.Platform.PlatformUpdatesPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Available Releases", cut.Markup));
+
+        Assert.DoesNotContain("@VersionInfo", cut.Markup);
+        var releasesCard = cut.Find(".updates-releases-card");
+        Assert.Contains("Query Gate v0.2.0", releasesCard.TextContent);
+        Assert.DoesNotContain("Query Gate v0.1.0", releasesCard.TextContent);
+        Assert.DoesNotContain("Query Gate v0.0.9", releasesCard.TextContent);
+
+        var select = cut.Find("select#target-upgrade-version");
+        var optionValues = select.QuerySelectorAll("option").Select(o => o.GetAttribute("value")).ToList();
+        Assert.Equal(["0.2.0"], optionValues);
+
+        Assert.Contains("Downgrades are not allowed", cut.Markup);
+        Assert.NotNull(cut.Find(".updates-history-wrap"));
+    }
+
+    [Fact]
+    public void LandingPage_ShowsInstallScript_AutomatedUpdates_AndRemovesHeroDocsButton()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var layoutRazor = File.ReadAllText(Path.Combine(repoRoot, "Components", "Layout", "PublicLayout.razor"));
+        var landingRazor = File.ReadAllText(Path.Combine(repoRoot, "Components", "Pages", "Landing.razor"));
+        var docsRazor = File.ReadAllText(Path.Combine(repoRoot, "Components", "Pages", "Documentation.razor"));
+        var landingJs = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "js", "landing.js"));
+        var publicCss = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "css", "public.css"));
+
+        Assert.Contains("scripts/install.sh | sudo bash", landingRazor);
+        Assert.Contains("Automated in-app updates", landingRazor);
+        Assert.DoesNotContain("<a class=\"btn landing-button\" href=\"/documentation\">", landingRazor);
+        Assert.Contains(".landing-install-bar", publicCss);
+
+        // Topbar keeps only Documentation, GitHub, theme toggle, and Dashboard/Sign in
+        Assert.DoesNotContain("/#interactive-workspace", layoutRazor);
+        Assert.DoesNotContain("/#security-posture", layoutRazor);
+
+        // Author trust chip removed, copy buttons are icon-only and anchored inside command bars
+        Assert.DoesNotContain("Built by Arjun Reddy", landingRazor);
+        Assert.DoesNotContain("<span>Copy</span>", landingRazor);
+        Assert.DoesNotContain("<span>Copy</span>", docsRazor);
+        Assert.Contains(".landing-install-bar .btn-code-copy.landing-install-copy", publicCss);
+        Assert.Contains("docs-hero-pills", docsRazor);
+        Assert.Contains(".docs-callout", publicCss);
+        Assert.Contains("docs-resource-grid", docsRazor);
+
+        // Duplicate hero simulator removed in favor of the elevated workspace preview
+        Assert.DoesNotContain("LIVE QUERY GATE SIMULATOR", landingRazor);
+        Assert.DoesNotContain("sim-window", landingRazor);
+        Assert.DoesNotContain("data-sim-", landingJs);
+        Assert.Contains("data-ws-tab=\"blocked\"", landingRazor);
+        Assert.Contains("blocked_ddl.sql", landingRazor);
+        Assert.Contains("data-ws-outcome-bad", landingJs);
     }
 
     [Theory]
@@ -612,10 +797,12 @@ public class BlazorComponentTests : BunitContext
         string role,
         Guid tenantId,
         string tenantSlug,
-        string tenantName)
+        string tenantName,
+        IConfiguration? configOverride = null,
+        IHttpClientFactory? httpFactoryOverride = null)
     {
         var factory = new TestDbContextFactory(options);
-        var config = new ConfigurationBuilder()
+        var config = configOverride ?? new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Encryption:Key"] = Convert.ToBase64String(new byte[32])
@@ -628,14 +815,26 @@ public class BlazorComponentTests : BunitContext
         var crypto = new CryptoService(config);
         var settingsSvc = new SettingsService(factory, memCache, tenantAccessor);
         var auditSvc = new AuditService(factory, NullLogger<AuditService>.Instance);
-        var httpServices = new ServiceCollection();
-        httpServices.AddHttpClient();
-        var httpFactory = httpServices.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        IHttpClientFactory httpFactory;
+        if (httpFactoryOverride is not null)
+        {
+            httpFactory = httpFactoryOverride;
+        }
+        else
+        {
+            var httpServices = new ServiceCollection();
+            httpServices.AddHttpClient();
+            httpFactory = httpServices.BuildServiceProvider().GetRequiredService<IHttpClientFactory>();
+        }
         var webhookSvc = new WebhookService(factory, httpFactory, NullLogger<WebhookService>.Instance);
         var notificationSvc = new NotificationService(factory, config, settingsSvc, crypto, webhookSvc, NullLogger<NotificationService>.Instance);
         var permSvc = new PermissionService(factory, memCache);
         var scopeFactory = new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
         var accessConfig = new AccessConfigurationService(factory, scopeFactory, auditSvc, NullLogger<AccessConfigurationService>.Instance, null, permSvc, memCache, notificationSvc);
+
+        var stateEvents = new PlatformStateEvents();
+        var versionInfo = new AppVersionInfo("0.1.0");
+        var updateSvc = new PlatformUpdateService(factory, settingsSvc, auditSvc, versionInfo, stateEvents, config, httpFactory, memCache, notificationSvc, NullLogger<PlatformUpdateService>.Instance);
 
         Services.AddSingleton<IConfiguration>(config);
         Services.AddSingleton<IMemoryCache>(memCache);
@@ -652,6 +851,9 @@ public class BlazorComponentTests : BunitContext
         Services.AddSingleton(accessConfig);
         Services.AddSingleton<ToastService>();
         Services.AddSingleton(new UserProfileEvents());
+        Services.AddSingleton(versionInfo);
+        Services.AddSingleton(stateEvents);
+        Services.AddSingleton(updateSvc);
     }
 
     private sealed class CustomAuthStateProvider(string userId, string email, string role) : AuthenticationStateProvider

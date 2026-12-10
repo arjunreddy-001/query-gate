@@ -16,6 +16,9 @@
 @inject IJSRuntime JS
 @inject SettingsService SettingsSvc
 @inject IMemoryCache Cache
+@inject PlatformStateEvents PlatformEvents
+@inject PlatformUpdateService UpdateSvc
+@inject AppVersionInfo VersionInfo
 
 <div class="shell" @onkeydown="HandleNavKey">
     <button class="mobile-nav-backdrop @(mobileNavOpen ? "mobile-open" : "")" type="button" aria-label="Close navigation" data-mobile-nav-close @onclick="CloseMobileNav"></button>
@@ -90,7 +93,7 @@
             }
             @if (isSuperAdmin)
             {
-                <div class="nav-section">Platform</div>
+                <div class="nav-section">Platform <span class="faint small" style="font-weight:500;text-transform:none;letter-spacing:0">v@(VersionInfo.Version)</span></div>
                 <NavLink class="nav-item" href="platform/tenants" rel="external"><Icon Name="grid" /><span class="lbl">Workspaces</span></NavLink>
                 <NavLink class="nav-item" href="platform/operators" rel="external"><Icon Name="shield" /><span class="lbl">Operators</span></NavLink>
                 <NavLink class="nav-item" href="platform/insights" rel="external"><Icon Name="bar-chart" /><span class="lbl">Platform insights</span></NavLink>
@@ -202,6 +205,17 @@
                 <Icon Name="alert" /> <b>Maintenance Mode Active:</b> Only SuperAdmin accounts can access workspaces and run queries. <a href="/platform/settings" rel="external">Manage in Platform Settings</a>
             </div>
         }
+        else if (!maintenanceMode && pendingScheduledUpdate is not null)
+        {
+            <div class="alert warn" style="margin:12px 20px 0 20px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <Icon Name="clock" />
+                <span><b>Scheduled Maintenance:</b> @pendingScheduledUpdate.ScheduledBannerMessage</span>
+                @if (isSuperAdmin)
+                {
+                    <a href="/platform/settings?tab=updates" rel="external" style="margin-left:auto">Manage update</a>
+                }
+            </div>
+        }
 
         <main class="content">
             @if (maintenanceMode && !isSuperAdmin)
@@ -244,6 +258,7 @@
     private List<Tenant> userTenants = [];
     private int? idleMinutesLeft;
     private DateTimeOffset _lastUnreadRefresh = DateTimeOffset.UtcNow;
+    private PlatformUpdateJob? pendingScheduledUpdate;
     private string? userId;
     private bool? accessOpen, logsOpen;
     private string userEmail = "";
@@ -264,6 +279,7 @@
         {
             _lastUnreadRefresh = DateTimeOffset.UtcNow;
             _ = RefreshUnreadAsync();
+            _ = RefreshPlatformStateAsync();
         }
         _ = InvokeAsync(StateHasChanged);
     }
@@ -299,11 +315,7 @@
         isSuperAdmin = user.IsInRole(Roles.SuperAdmin);
         isAdmin = user.IsInRole(Roles.Admin) || isSuperAdmin;
         isAuditor = userId is not null && await AccessConfig.CanAuditAsync(userId);
-        maintenanceMode = await SettingsSvc.GetPlatformBoolAsync("Platform:MaintenanceMode");
-        if (maintenanceMode)
-        {
-            maintenanceMessage = await SettingsSvc.GetPlatformAsync("Platform:MaintenanceMessage");
-        }
+        await RefreshPlatformStateAsync(render: false);
         canViewHealth = isAdmin || isSuperAdmin;
         if (!canViewHealth && userId is not null)
         {
@@ -385,7 +397,36 @@
         _lastUnreadRefresh = DateTimeOffset.UtcNow;
         Notifications.UnreadChanged += OnUnreadChanged;
         ProfileEvents.Changed += OnProfileChanged;
+        PlatformEvents.Changed += OnPlatformStateChanged;
         Nav.LocationChanged += OnLocationChanged;
+    }
+
+    private void OnPlatformStateChanged()
+    {
+        _ = RefreshPlatformStateAsync(render: true);
+    }
+
+    private async Task RefreshPlatformStateAsync(bool render = true)
+    {
+        try
+        {
+            var nextMode = await SettingsSvc.GetPlatformBoolAsync("Platform:MaintenanceMode");
+            var nextMessage = nextMode ? await SettingsSvc.GetPlatformAsync("Platform:MaintenanceMessage") : "";
+            var nextScheduled = await UpdateSvc.GetPendingScheduledUpdateAsync();
+            var changed = nextMode != maintenanceMode
+                || !string.Equals(nextMessage, maintenanceMessage, StringComparison.Ordinal)
+                || nextScheduled?.Id != pendingScheduledUpdate?.Id
+                || !string.Equals(nextScheduled?.ScheduledBannerMessage, pendingScheduledUpdate?.ScheduledBannerMessage, StringComparison.Ordinal);
+
+            maintenanceMode = nextMode;
+            maintenanceMessage = nextMessage;
+            pendingScheduledUpdate = nextScheduled;
+            if (render && changed)
+            {
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch { }
     }
 
     private void OnUnreadChanged(string changedUserId, int count)
@@ -447,6 +488,7 @@
     {
         Notifications.UnreadChanged -= OnUnreadChanged;
         ProfileEvents.Changed -= OnProfileChanged;
+        PlatformEvents.Changed -= OnPlatformStateChanged;
         Nav.LocationChanged -= OnLocationChanged;
         self?.Dispose();
     }

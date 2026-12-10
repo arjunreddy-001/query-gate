@@ -13,9 +13,16 @@
 
 <div class="docs-page" id="top">
     <div class="docs-heading">
-        <span class="landing-kicker">QUERY GATE DOCUMENTATION</span>
-        <h1>Documentation</h1>
-        <p>Deploy, configure and use Query Gate to give your team governed access to SQL Server, PostgreSQL, MySQL and MariaDB.</p>
+        <span class="landing-eyebrow"><Icon Name="file" /> Query Gate Documentation</span>
+        <h1>Query Gate <span>Documentation</span></h1>
+        <p class="docs-lead">Deploy, configure, and operate Query Gate to give your team governed access to SQL Server, PostgreSQL, MySQL, and MariaDB.</p>
+        <div class="docs-hero-pills" aria-label="Quick documentation links">
+            <a class="docs-hero-pill" href="/documentation#first-steps"><Icon Name="play" /> First steps</a>
+            <a class="docs-hero-pill" href="/documentation#user-guide"><Icon Name="shield" /> Features &amp; security</a>
+            <a class="docs-hero-pill" href="/documentation#deployment"><Icon Name="layers" /> Deployment</a>
+            <a class="docs-hero-pill" href="/documentation#configuration"><Icon Name="cog" /> Configuration</a>
+            <a class="docs-hero-pill" href="/documentation#troubleshooting"><Icon Name="alert" /> Troubleshooting</a>
+        </div>
     </div>
 
     <!-- Mobile Navigation Bar (Sticky on mobile, hidden on desktop) -->
@@ -148,43 +155,73 @@
                 <p>Query Gate provides engineers and auditors with controlled database access while eliminating credential sprawl.</p>
                 <div class="docs-guide-cards">
                     <div class="docs-card">
-                        <h3><Icon Name="terminal" /> Query workspace</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="terminal" /></span>
+                            <h3>Query workspace</h3>
+                        </div>
                         <p>Select your database, write SQL with Monaco syntax assistance and keyboard shortcuts (<kbd>F5</kbd>, <kbd>Ctrl+Enter</kbd>), and execute queries. Results appear in a responsive, filterable data grid with row counters.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="shield" /> SQL Gate validation</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="shield" /></span>
+                            <h3>SQL Gate validation</h3>
+                        </div>
                         <p>Queries are parsed and verified using Microsoft ScriptDom (and dialect parsers) before execution. Disallowed statements, cross-database queries, or forbidden system procedures are denied upfront.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="key" /> Access requests &amp; approval</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="key" /></span>
+                            <h3>Access requests &amp; approval</h3>
+                        </div>
                         <p>Need temporary or elevated access? Request access directly from the Access page. Administrators review, approve with expiration dates, or reject requests with full audit records.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="download" /> Auditing &amp; multi-format export</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="download" /></span>
+                            <h3>Auditing &amp; multi-format export</h3>
+                        </div>
                         <p>Every executed statement is recorded with duration, outcome, and user identity. Users with <code>EXPORT</code> permission can download query results as CSV, Excel (.xlsx, .xlsb), JSON, Markdown, or SQL INSERT statements.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="db" /> Object scoping &amp; boundaries</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="db" /></span>
+                            <h3>Object scoping &amp; boundaries</h3>
+                        </div>
                         <p>Configure granular table and schema boundaries at both database and team-role levels. Protect sensitive tables with exclusion rules and wildcards like <code>dbo.*</code> or <code>*.secrets</code>.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="lock" /> Dynamic PII masking</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="lock" /></span>
+                            <h3>Dynamic PII masking</h3>
+                        </div>
                         <p>Columns matching PII patterns (credit cards, SSNs, patient names, medical IDs) are redacted automatically. Users with the high-risk <code>UNMASK</code> permission see plain data.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="table" /> Results grid &amp; live aggregates</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="table" /></span>
+                            <h3>Results grid &amp; live aggregates</h3>
+                        </div>
                         <p>Drag column dividers to resize, inspect real-time statistics (Count, Distinct, Sum, Avg, Min, Max) on the sticky aggregates bar, and double-click any cell to inspect JSON and XML with auto-formatting.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="folder" /> Deep schema explorer</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="folder" /></span>
+                            <h3>Deep schema explorer</h3>
+                        </div>
                         <p>Group tables and views by schema (dbo, sales, audit) or display as a flat list. Check <code>Cols</code> to search column names across all database tables directly from the filter bar.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="columns" /> Flexible workspace layout</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="columns" /></span>
+                            <h3>Flexible workspace layout</h3>
+                        </div>
                         <p>Toggle between stacked vertical and side-by-side horizontal workspace split layouts with smooth, bidirectional draggable divider resizing.</p>
                     </div>
                     <div class="docs-card">
-                        <h3><Icon Name="search" /> Global command palette</h3>
+                        <div class="docs-card-head">
+                            <span class="landing-feature-icon"><Icon Name="search" /></span>
+                            <h3>Global command palette</h3>
+                        </div>
                         <p>Press <kbd>Cmd+K</kbd> or <kbd>Ctrl+K</kbd> anywhere to search routes, switch databases with 1 click, toggle dark and light themes, or open new query tabs.</p>
                     </div>
                 </div>
@@ -363,7 +400,7 @@
                     </li>
                     <li>
                         <b>Direct PostgreSQL SQL assignment:</b> If Query Gate is already running and you need to elevate an account immediately without restarting:
-                        <div class="code-block-wrap" style="margin:12px 0">
+                        <div class="docs-code-block">
                             <pre><code>-- Ensure the SuperAdmin role exists
 INSERT INTO "AspNetRoles" ("Id", "Name", "NormalizedName", "ConcurrencyStamp")
 VALUES (gen_random_uuid()::text, 'SuperAdmin', 'SUPERADMIN', gen_random_uuid()::text)
@@ -376,6 +413,9 @@ FROM "AspNetUsers" u
 JOIN "AspNetRoles" r ON r."NormalizedName" = 'SUPERADMIN'
 WHERE u."NormalizedEmail" = UPPER('admin@company.com')
 ON CONFLICT DO NOTHING;</code></pre>
+                            <button type="button" class="btn-code-copy" title="Copy SQL" aria-label="Copy SQL">
+                                <Icon Name="copy" />
+                            </button>
                         </div>
                         <p class="muted small">Sign out and sign back in after running the query to refresh authentication session claims.</p>
                     </li>
@@ -455,9 +495,16 @@ ON CONFLICT DO NOTHING;</code></pre>
                     <div id="docker" class="docs-subsection">
                         <div class="docs-subsection-header">
                             <span class="docs-subsection-pill recommended">Recommended</span>
-                            <h3>Deploy with Docker</h3>
+                            <h3>Single-Command Install &amp; Docker</h3>
                         </div>
-                        <p>Run Query Gate with Docker Compose. The setup includes a bundled PostgreSQL 17 container, automatic database migrations, auto-generated persistent encryption keys, and a web setup wizard for creating the initial root administrator.</p>
+                        <p>Install Query Gate on a Linux server with one command (bundles PostgreSQL 17, persistent generated keys, optional Caddy HTTPS, and the in-app SuperAdmin updater sidecar):</p>
+                        <div class="docs-code-block">
+                            <pre><code>curl -sSL https://raw.githubusercontent.com/arjunreddy-001/query-gate/main/scripts/install.sh | sudo bash</code></pre>
+                            <button type="button" class="btn-code-copy" data-copy="curl -sSL https://raw.githubusercontent.com/arjunreddy-001/query-gate/main/scripts/install.sh | sudo bash" title="Copy command" aria-label="Copy command">
+                                <Icon Name="copy" />
+                            </button>
+                        </div>
+                        <p>Once installed, SuperAdmins can check releases and trigger immediate or scheduled upgrades from <b>Platform &rarr; Platform settings &rarr; Platform Updates</b> (<code>/platform/settings?tab=updates</code>). Or run directly from source with Docker Compose:</p>
                         <ol>
                             <li>Clone the <a href="https://github.com/arjunreddy-001/query-gate">GitHub repository</a>.</li>
                             <li>(Optional) Copy <code>.env.example</code> to <code>.env</code> to customize optional settings like database password or port. All variables are optional.</li>
@@ -468,7 +515,6 @@ ON CONFLICT DO NOTHING;</code></pre>
 docker compose logs -f query-gate</code></pre>
                             <button type="button" class="btn-code-copy" data-copy="docker compose up -d&#10;docker compose logs -f query-gate" title="Copy command" aria-label="Copy command">
                                 <Icon Name="copy" />
-                                <span>Copy</span>
                             </button>
                         </div>
                         <ol start="4">
@@ -476,8 +522,14 @@ docker compose logs -f query-gate</code></pre>
                             <li>On first visit, Query Gate launches the setup wizard to create your root administrator account directly in the browser.</li>
                             <li>Sign in and explore your new governed workspace.</li>
                         </ol>
-                        <p><strong>HTTPS requirement on remote hosts:</strong> Browsers treat <code>localhost</code> as a secure context, so plain HTTP works locally. When deploying to a remote server or domain, HTTPS is mandatory. Modern browsers block Blazor Server interactive circuits and antiforgery tokens on unencrypted HTTP, which prevents database registration and query execution from functioning.</p>
-                        <p><strong>External PostgreSQL database:</strong> To connect to an existing database instead of the bundled container, set <code>DB_CONNECTION_STRING</code> in <code>.env</code>. Inside containers, <code>localhost</code> resolves to the container itself; on Docker Desktop use <code>host.docker.internal</code>.</p>
+                        <div class="docs-callout">
+                            <strong><Icon Name="lock" /> HTTPS requirement on remote hosts</strong>
+                            <p>Browsers treat <code>localhost</code> as a secure context, so plain HTTP works locally. When deploying to a remote server or domain, HTTPS is mandatory. Modern browsers block Blazor Server interactive circuits and antiforgery tokens on unencrypted HTTP, which prevents database registration and query execution from functioning.</p>
+                        </div>
+                        <div class="docs-callout">
+                            <strong><Icon Name="db" /> External PostgreSQL database</strong>
+                            <p>To connect to an existing database instead of the bundled container, set <code>DB_CONNECTION_STRING</code> in <code>.env</code>. Inside containers, <code>localhost</code> resolves to the container itself; on Docker Desktop use <code>host.docker.internal</code>.</p>
+                        </div>
                         <p>For detailed setup, upgrades, backups, and security notes, see the <a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/DOCKER.md">Docker deployment guide</a>.</p>
                     </div>
 
@@ -509,7 +561,6 @@ docker compose logs -f query-gate</code></pre>
                             <pre><code>dotnet publish DbAccessManager.csproj -c Release -r win-x64 --self-contained false -o ./publish</code></pre>
                             <button type="button" class="btn-code-copy" data-copy="dotnet publish DbAccessManager.csproj -c Release -r win-x64 --self-contained false -o ./publish" title="Copy command" aria-label="Copy command">
                                 <Icon Name="copy" />
-                                <span>Copy</span>
                             </button>
                         </div>
                         <p>Deploy the published files, including <code>web.config</code>, to an IIS site at the domain root. Configure a dedicated application pool with No Managed Code, bind a trusted HTTPS certificate, and give the pool identity access to a persistent data protection key directory. Set the application configuration and run the first migration with one instance, as described in the <a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/DEPLOYMENT.md#iis-on-windows">IIS guide</a>.</p>
@@ -525,7 +576,6 @@ docker compose logs -f query-gate</code></pre>
                             <pre><code>dotnet publish DbAccessManager.csproj -c Release -o ./publish</code></pre>
                             <button type="button" class="btn-code-copy" data-copy="dotnet publish DbAccessManager.csproj -c Release -o ./publish" title="Copy command" aria-label="Copy command">
                                 <Icon Name="copy" />
-                                <span>Copy</span>
                             </button>
                         </div>
                         <p>Set the PostgreSQL connection, encryption and JWT keys, bootstrap credentials and a persistent data protection key path in App Service configuration. Apply migrations on the first start, then remove bootstrap credentials. See the <a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/DEPLOYMENT.md#azure-app-service-windows">Azure guide</a> for settings and upgrade steps.</p>
@@ -541,7 +591,6 @@ docker compose logs -f query-gate</code></pre>
                             <pre><code>dotnet publish DbAccessManager.csproj -c Release -r linux-x64 --self-contained false -o ./publish</code></pre>
                             <button type="button" class="btn-code-copy" data-copy="dotnet publish DbAccessManager.csproj -c Release -r linux-x64 --self-contained false -o ./publish" title="Copy command" aria-label="Copy command">
                                 <Icon Name="copy" />
-                                <span>Copy</span>
                             </button>
                         </div>
                         <p>Configure PostgreSQL access, secrets and migrations before starting the service. See the <a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/DEPLOYMENT.md#linux-server-with-systemd">Linux guide</a> for a systemd unit and environment settings.</p>
@@ -614,13 +663,43 @@ docker compose logs -f query-gate</code></pre>
 
             <section id="resources">
                 <h2>More resources</h2>
-                <ul class="docs-resources">
-                    <li><a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/USER-GUIDE.md">User guide</a>: step-by-step usage for end users: requesting access, running queries, reading errors and exporting results.</li>
-                    <li><a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/ADMIN-CHEATSHEET.md">Admin cheat sheet</a>: quick reference for database registration, permission management and approvals.</li>
-                    <li><a href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/DEPLOYMENT.md">Full deployment guide</a>: detailed steps for IIS, Azure, Linux and Docker including upgrades and backups.</li>
-                    <li><a href="https://github.com/arjunreddy-001/query-gate/blob/main/CONTRIBUTING.md">Contributing guide</a>: local setup, running tests and opening pull requests.</li>
-                    <li><a href="https://github.com/arjunreddy-001/query-gate">Source on GitHub</a>: browse the code, report issues or follow the project.</li>
-                </ul>
+                <div class="docs-resource-grid">
+                    <a class="docs-resource-card" href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/USER-GUIDE.md" target="_blank" rel="noopener">
+                        <span class="landing-feature-icon"><Icon Name="file" /></span>
+                        <div>
+                            <strong>User guide</strong>
+                            <span>Step-by-step usage for requesting access, running queries, reading errors, and exporting results.</span>
+                        </div>
+                    </a>
+                    <a class="docs-resource-card" href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/ADMIN-CHEATSHEET.md" target="_blank" rel="noopener">
+                        <span class="landing-feature-icon"><Icon Name="shield" /></span>
+                        <div>
+                            <strong>Admin cheat sheet</strong>
+                            <span>Quick reference for database registration, permission management, and approvals.</span>
+                        </div>
+                    </a>
+                    <a class="docs-resource-card" href="https://github.com/arjunreddy-001/query-gate/blob/main/docs/DEPLOYMENT.md" target="_blank" rel="noopener">
+                        <span class="landing-feature-icon"><Icon Name="layers" /></span>
+                        <div>
+                            <strong>Full deployment guide</strong>
+                            <span>Detailed steps for IIS, Azure, Linux, and Docker including upgrades and backups.</span>
+                        </div>
+                    </a>
+                    <a class="docs-resource-card" href="https://github.com/arjunreddy-001/query-gate/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener">
+                        <span class="landing-feature-icon"><Icon Name="users" /></span>
+                        <div>
+                            <strong>Contributing guide</strong>
+                            <span>Local setup, running tests, and opening pull requests.</span>
+                        </div>
+                    </a>
+                    <a class="docs-resource-card" href="https://github.com/arjunreddy-001/query-gate" target="_blank" rel="noopener">
+                        <span class="landing-feature-icon"><Icon Name="github" /></span>
+                        <div>
+                            <strong>Source on GitHub</strong>
+                            <span>Browse the source code, report issues, or follow the project.</span>
+                        </div>
+                    </a>
+                </div>
             </section>
         </div>
     </div>

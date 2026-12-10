@@ -191,3 +191,35 @@ public sealed class EmailTemplate
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
     public string? UpdatedBy { get; set; }
 }
+
+public static class UpdateJobStatus
+{
+    public const string Scheduled = "Scheduled";
+    public const string InProgress = "InProgress";
+    public const string Succeeded = "Succeeded";
+    public const string Failed = "Failed";
+    public const string Cancelled = "Cancelled";
+}
+
+public sealed class PlatformUpdateJob
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public required string FromVersion { get; set; }
+    public required string TargetVersion { get; set; }
+    public string? ReleaseUrl { get; set; }
+    public string? ReleaseNotes { get; set; }
+    public string Status { get; set; } = UpdateJobStatus.Scheduled;
+    public string TriggerMode { get; set; } = "Immediate";
+    public DateTimeOffset? ScheduledForUtc { get; set; }
+    public string? ScheduledBannerMessage { get; set; }
+    public string? MaintenanceMessage { get; set; }
+    public bool PreviousMaintenanceMode { get; set; }
+    public string? PreviousMaintenanceMessage { get; set; }
+    public required string RequestedByUserId { get; set; }
+    public required string RequestedByEmail { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public string? ErrorMessage { get; set; }
+    public string? Logs { get; set; }
+}

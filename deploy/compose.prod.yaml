@@ -1,0 +1,84 @@
+services:
+  querygate-postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: QueryGate
+      POSTGRES_USER: querygate
+      POSTGRES_PASSWORD: "${DB_PASSWORD}"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U querygate -d QueryGate"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  query-gate:
+    image: "${QUERYGATE_IMAGE:-ghcr.io/arjunreddy-001/query-gate}:${QUERYGATE_VERSION:-latest}"
+    restart: unless-stopped
+    depends_on:
+      querygate-postgres:
+        condition: service_healthy
+    ports:
+      - "${PORT:-5176}:5176"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:5176
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      DOTNET_GCServer: "${DOTNET_GC_SERVER:-0}"
+      DOTNET_GCConserveMemory: "${DOTNET_GC_CONSERVE_MEMORY:-9}"
+      DB_PASSWORD: "${DB_PASSWORD}"
+      Encryption__Key: "${ENCRYPTION_KEY}"
+      Jwt__Key: "${JWT_KEY}"
+      BootstrapAdmin__Email: "${BOOTSTRAP_ADMIN_EMAIL:-}"
+      BootstrapAdmin__Password: "${BOOTSTRAP_ADMIN_PASSWORD:-}"
+      Database__ApplyMigrationsOnStartup: "${APPLY_MIGRATIONS:-true}"
+      DataProtection__KeyPath: /var/query-gate/keys
+      Landing__DefaultPage: "${LANDING_DEFAULT_PAGE:-home}"
+      Updater__Endpoint: http://querygate-updater:9090
+      Updater__Token: "${UPDATER_TOKEN}"
+    volumes:
+      - data-protection-keys:/var/query-gate/keys
+
+  querygate-updater:
+    image: "${QUERYGATE_UPDATER_IMAGE:-ghcr.io/arjunreddy-001/query-gate-updater}:${QUERYGATE_UPDATER_VERSION:-latest}"
+    restart: unless-stopped
+    environment:
+      UPDATER_PORT: "9090"
+      UPDATER_TOKEN: "${UPDATER_TOKEN}"
+      COMPOSE_DIR: /opt/query-gate
+      COMPOSE_FILE: /opt/query-gate/compose.yaml
+      ENV_FILE: /opt/query-gate/.env
+      COMPOSE_PROJECT: "${COMPOSE_PROJECT_NAME:-querygate}"
+      TARGET_SERVICE: query-gate
+      IMAGE_REPO: "${QUERYGATE_IMAGE:-ghcr.io/arjunreddy-001/query-gate}"
+      TARGET_HEALTH_URL: http://query-gate:5176/health
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - "${QUERYGATE_DIR:-/opt/query-gate}:/opt/query-gate"
+      - updater-state:/var/lib/querygate-updater
+
+  querygate-caddy:
+    image: caddy:2-alpine
+    profiles: ["proxy"]
+    restart: unless-stopped
+    depends_on:
+      - query-gate
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      QUERYGATE_DOMAIN: "${QUERYGATE_DOMAIN:-localhost}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  postgres-data:
+  data-protection-keys:
+  updater-state:
+  caddy-data:
+  caddy-config:

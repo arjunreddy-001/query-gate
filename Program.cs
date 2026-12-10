@@ -205,6 +205,10 @@ builder.Services.AddScoped<CircuitHandler, ClientInfoCircuitHandler>();
 builder.Services.AddScoped<ToastService>();
 builder.Services.AddSingleton<MaintenanceSignal>();
 builder.Services.AddHostedService<MaintenanceWorker>();
+builder.Services.AddSingleton(new AppVersionInfo());
+builder.Services.AddSingleton<PlatformStateEvents>();
+builder.Services.AddSingleton<PlatformUpdateService>();
+builder.Services.AddHostedService<PlatformUpdateWorker>();
 builder.Services.AddSingleton<HealthMonitorService>();
 builder.Services.AddSingleton<InsightsService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HealthMonitorService>());
@@ -284,6 +288,8 @@ if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Databas
 }
 
 await SeedAsync(app.Services, app.Configuration);
+
+await app.Services.GetRequiredService<PlatformUpdateService>().ReconcileOnStartupAsync();
 
 await app.RunAsync();
 

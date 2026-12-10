@@ -1392,12 +1392,25 @@ window.dbam = (function () {
         .then(function () {
           btn.classList.add("copied");
           var span = btn.querySelector("span");
-          var originalText = span ? span.innerText : "";
-          if (span) span.innerText = "Copied!";
-          setTimeout(function () {
-            btn.classList.remove("copied");
-            if (span) span.innerText = originalText || "Copy";
-          }, 2000);
+          if (span) {
+            var originalText = span.innerText;
+            span.innerText = "Copied!";
+            setTimeout(function () {
+              btn.classList.remove("copied");
+              span.innerText = originalText || "Copy";
+            }, 2000);
+          } else {
+            var originalHtml = btn.innerHTML;
+            var originalTitle = btn.getAttribute("title") || "";
+            btn.setAttribute("title", "Copied!");
+            btn.innerHTML =
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:1em;height:1em;display:inline-block;vertical-align:middle;" aria-hidden="true"><path d="M5 12l5 5L20 7"/></svg>';
+            setTimeout(function () {
+              btn.classList.remove("copied");
+              btn.innerHTML = originalHtml;
+              if (originalTitle) btn.setAttribute("title", originalTitle);
+            }, 2000);
+          }
         })
         .catch(function (err) {
           console.error("Copy failed", err);

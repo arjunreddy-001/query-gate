@@ -14,11 +14,21 @@
 @inject SettingsService Settings
 @inject IDbContextFactory<ApplicationDbContext> DbFactory
 @inject NotificationService Notifications
+@inject PlatformUpdateService UpdateSvc
 
 <PageTitle>Sign in · Query Gate</PageTitle>
 
 <h1>Welcome back</h1>
 <p class="sub">@(string.IsNullOrEmpty(ReturnUrl) ? "Sign in with your work account to continue." : "Sign in to continue.")</p>
+
+@if (maintenanceModeActive)
+{
+    <div class="alert warn" role="status">@maintenanceNotice</div>
+}
+else if (!string.IsNullOrEmpty(scheduledNotice))
+{
+    <div class="alert warn" role="status">@scheduledNotice</div>
+}
 
 @if (!string.IsNullOrEmpty(errorMessage))
 {
@@ -105,8 +115,10 @@
     [SupplyParameterFromQuery] private string? ReturnUrl { get; set; }
     [SupplyParameterFromQuery] private string? Error { get; set; }
 
-    private bool oidcEnabled;
+    private bool oidcEnabled, maintenanceModeActive;
     private string oidcDisplayName = "Enterprise SSO";
+    private string maintenanceNotice = "";
+    private string scheduledNotice = "";
 
     protected override void OnInitialized()
     {
@@ -124,6 +136,20 @@
         oidcEnabled = await Oidc.IsEnabledAsync();
         oidcDisplayName = await Settings.GetAsync(OidcService.SettingsKeyDisplayName);
         if (string.IsNullOrWhiteSpace(oidcDisplayName)) oidcDisplayName = "Enterprise SSO";
+
+        maintenanceModeActive = await Settings.GetPlatformBoolAsync("Platform:MaintenanceMode");
+        if (maintenanceModeActive)
+        {
+            maintenanceNotice = await Settings.GetPlatformAsync("Platform:MaintenanceMessage");
+        }
+        else
+        {
+            var scheduled = await UpdateSvc.GetPendingScheduledUpdateAsync();
+            if (scheduled is not null)
+            {
+                scheduledNotice = scheduled.ScheduledBannerMessage ?? "";
+            }
+        }
 
         var hasUsers = await UserManager.Users.AnyAsync();
         if (!hasUsers)

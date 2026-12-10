@@ -8,13 +8,16 @@
 @inject IConfiguration Config
 @inject NotificationService Notifications
 @inject EmailTemplateService TemplateSvc
+@inject PlatformStateEvents PlatformEvents
+@inject AppVersionInfo VersionInfo
+@inject PlatformUpdateService UpdateSvc
 
 <PageTitle>Platform Settings · Query Gate</PageTitle>
 
 <div class="page-head">
     <div>
         <h1>Platform Settings</h1>
-        <p>Global maintenance mode, custom domain governance, Platform SMTP fallback, and branded email templates.</p>
+        <p>Global maintenance mode, custom domain governance, Platform SMTP fallback, branded email templates, and platform updates.</p>
     </div>
 </div>
 
@@ -40,6 +43,12 @@ else
         <button type="button" class="tab @(activeTab == "templates" ? "active" : "")" @onclick='() => RequestSwitchTab("templates")'>
             Email Templates
             <span class="badge">@($"{templateEnabledCount}/{templateTotalCount} active")</span>
+        </button>
+        <button type="button" class="tab @(activeTab == "updates" ? "active" : "")" @onclick='() => RequestSwitchTab("updates")'>
+            Platform Updates
+            <span class="badge @(updateAvailable ? "warn" : "ok")">
+                @(updateAvailable ? "Update available" : $"v{VersionInfo.Version}")
+            </span>
         </button>
     </div>
 
@@ -226,6 +235,10 @@ else
                               OnTemplatesChanged="RefreshTemplateSummaryAsync"
                               OnDirtyChanged="dirty => templatesDirty = dirty" />
     }
+    else if (activeTab == "updates")
+    {
+        <PlatformUpdatesPanel OnUpdateAvailabilityChanged="hasUpdates => updateAvailable = hasUpdates" />
+    }
 }
 
 <ConfirmDialog IsOpen="@confirmingLeaveTemplates"
@@ -241,7 +254,7 @@ else
 
     private string activeTab = "general";
     private string? lastAppliedQueryTab, pendingTab;
-    private bool ready, saving, savingSmtp, testingSmtp, templatesDirty, confirmingLeaveTemplates;
+    private bool ready, saving, savingSmtp, testingSmtp, templatesDirty, confirmingLeaveTemplates, updateAvailable;
     private int templateTotalCount, templateEnabledCount;
     private string maintenanceMode = "false";
     private string maintenanceMessage = "";
@@ -261,7 +274,7 @@ else
         {
             lastAppliedQueryTab = Tab;
             var normalized = (Tab ?? "").Trim().ToLowerInvariant();
-            if (normalized is "general" or "smtp" or "templates")
+            if (normalized is "general" or "smtp" or "templates" or "updates")
             {
                 activeTab = normalized;
                 templatesDirty = false;
@@ -279,6 +292,12 @@ else
         publicBaseUrl = await Cfg.GetPlatformAsync("Platform:PublicBaseUrl");
         await LoadPlatformSmtpAsync();
         await RefreshTemplateSummaryAsync();
+        try
+        {
+            var check = await UpdateSvc.CheckForUpdatesAsync(forceRefresh: false, includePrereleases: false);
+            updateAvailable = check.UpgradeReleases.Count > 0;
+        }
+        catch { }
         ready = true;
     }
 
@@ -341,6 +360,7 @@ else
             await Cfg.SetPlatformAsync("Platform:AllowedDomainSuffixes", allowedSuffixes.Trim());
             await Cfg.SetPlatformAsync("Platform:DefaultLandingPage", defaultLanding);
             await Cfg.SetPlatformAsync("Platform:PublicBaseUrl", publicBaseUrl.Trim().TrimEnd('/'));
+            PlatformEvents.NotifyChanged();
 
             await AuditSvc.TryWriteAsync(
                 Me with { TenantId = WellKnownTenants.Platform },

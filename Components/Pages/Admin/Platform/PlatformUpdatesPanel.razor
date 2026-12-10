@@ -1,0 +1,571 @@
+@inherits PageBase
+@inject PlatformUpdateService UpdateSvc
+@inject AppVersionInfo VersionInfo
+@inject SettingsService Cfg
+
+<div class="updates-toolbar">
+    <div>
+        <p class="muted small" style="margin:0">
+            Inspect the running version, check GitHub Releases for newer versions, and push or schedule in-app upgrades with automatic Maintenance Mode.
+        </p>
+    </div>
+    <div class="actions">
+        <button class="btn btn-sm btn-primary" type="button" disabled="@checking" @onclick="() => RefreshAsync(forceReleases: true)">
+            <Icon Name="refresh" />@(checking ? "Checking..." : "Check for updates")
+        </button>
+    </div>
+</div>
+
+@if (!ready)
+{
+    <div class="stack"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+}
+else
+{
+    <div class="grid g4" style="margin-bottom:20px">
+        <div class="card stat">
+            <div class="label">Running Version</div>
+            <div class="value">v@(VersionInfo.Version)</div>
+            <div class="hint">@(string.IsNullOrEmpty(VersionInfo.CommitSha) ? "Release build" : $"Commit {VersionInfo.CommitSha}")</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Latest Release</div>
+            <div class="value">@(checkResult?.LatestRelease is not null ? $"v{checkResult.LatestRelease.Version}" : "Unknown")</div>
+            <div class="hint">
+                @if (checkResult?.LatestRelease?.IsNewer == true)
+                {
+                    <span class="badge warn">Update available</span>
+                }
+                else if (checkResult?.LatestRelease is not null)
+                {
+                    <span class="badge ok">Up to date</span>
+                }
+                else
+                {
+                    <span>@(checkResult?.Error ?? "No published releases found")</span>
+                }
+            </div>
+        </div>
+        <div class="card stat">
+            <div class="label">Updater Sidecar</div>
+            <div class="value">@(updaterStatus?.IsConnected == true && updaterStatus.DockerReady ? "Connected" : updaterStatus?.IsConfigured == true ? "Offline" : "Manual")</div>
+            <div class="hint">@(updaterStatus?.Message ?? "Checking status...")</div>
+        </div>
+        <div class="card stat">
+            <div class="label">Maintenance State</div>
+            <div class="value">@(maintenanceActive ? "Active" : pendingScheduled is not null ? "Scheduled" : "Operational")</div>
+            <div class="hint">@(maintenanceActive ? "Non-SuperAdmins paused" : pendingScheduled is not null ? "Pre-update notice shown" : "Normal traffic")</div>
+        </div>
+    </div>
+
+    @if (activeJob is not null)
+    {
+        <div class="card" style="margin-bottom:16px;border-color:var(--warn-ink)">
+            <div class="card-head cache-head">
+                <div class="row-inline" style="gap:8px">
+                    <Icon Name="activity" />
+                    <h3 style="margin:0">Update In Progress: v@(activeJob.FromVersion) to v@(activeJob.TargetVersion)</h3>
+                </div>
+                <div class="row-inline" style="gap:8px">
+                    <span class="badge warn">Maintenance Mode Active</span>
+                    <button class="btn btn-sm" type="button" @onclick="() => RefreshAsync(forceReleases: false)"><Icon Name="refresh" />Refresh status</button>
+                </div>
+            </div>
+            <div class="card-pad">
+                <p class="muted small">
+                    Maintenance Mode is enabled automatically during this update and will be disabled as soon as the new container completes startup and migrations.
+                    @if (!string.IsNullOrWhiteSpace(activeRemoteStatus?.Phase))
+                    {
+                        <span> Current phase: <b>@activeRemoteStatus.Phase</b>.</span>
+                    }
+                </p>
+                @if (!string.IsNullOrWhiteSpace(activeRemoteStatus?.Logs ?? activeJob.Logs))
+                {
+                    <pre class="code-block" style="max-height:220px;overflow:auto;margin-top:10px">@(activeRemoteStatus?.Logs ?? activeJob.Logs)</pre>
+                }
+            </div>
+        </div>
+    }
+    else if (pendingScheduled is not null)
+    {
+        <div class="card" style="margin-bottom:16px;border-color:var(--warn-ink)">
+            <div class="card-head cache-head">
+                <div class="row-inline" style="gap:8px">
+                    <Icon Name="clock" />
+                    <h3 style="margin:0">Scheduled Update: v@(pendingScheduled.TargetVersion)</h3>
+                </div>
+                <button class="btn btn-sm btn-danger" type="button" disabled="@busy" @onclick="() => CancelScheduledAsync(pendingScheduled.Id)">
+                    <Icon Name="x" />Cancel schedule
+                </button>
+            </div>
+            <div class="card-pad">
+                <p style="margin:0 0 8px 0">
+                    <b>Scheduled time:</b> @Local(pendingScheduled.ScheduledForUtc!.Value)
+                    <span class="muted small">(@pendingScheduled.ScheduledForUtc.Value.ToString("yyyy-MM-dd HH:mm 'UTC'"))</span>
+                </p>
+                <p class="muted small" style="margin:0 0 8px 0">
+                    <b>User banner message:</b> @pendingScheduled.ScheduledBannerMessage
+                </p>
+                <p class="muted small" style="margin:0">
+                    <b>Maintenance screen message during update:</b> @pendingScheduled.MaintenanceMessage
+                </p>
+            </div>
+        </div>
+    }
+
+    <div class="updates-grid">
+        <div class="card updates-releases-card">
+            <div class="card-head cache-head">
+                <h3 style="margin:0">Available Releases</h3>
+                <label class="row-inline small muted" style="gap:6px;cursor:pointer">
+                    <input type="checkbox" checked="@includePrereleases" @onchange="TogglePrereleasesAsync" />
+                    Include pre-releases
+                </label>
+            </div>
+            <div class="card-pad updates-releases-body">
+                @if (!string.IsNullOrEmpty(checkResult?.Error))
+                {
+                    <div class="alert warn small" style="margin-bottom:12px">@checkResult.Error</div>
+                }
+
+                @if (UpgradeReleases.Count > 0)
+                {
+                    <div class="stack" style="gap:10px">
+                        @foreach (var rel in UpgradeReleases)
+                        {
+                            var isSelected = string.Equals(selectedTag, rel.Version, StringComparison.OrdinalIgnoreCase);
+                            <div class="card" style="padding:12px;border-color:@(isSelected ? "var(--brand-ink)" : "var(--line)")">
+                                <div class="row-inline" style="justify-content:space-between;gap:8px;flex-wrap:wrap">
+                                    <div class="row-inline" style="gap:8px;flex-wrap:wrap">
+                                        <b>@rel.Name</b>
+                                        <span class="badge muted">v@(rel.Version)</span>
+                                        <span class="badge warn">Upgrade</span>
+                                        @if (rel.IsPrerelease)
+                                        {
+                                            <span class="badge muted">Pre-release</span>
+                                        }
+                                    </div>
+                                    <div class="row-inline" style="gap:6px">
+                                        @if (rel.PublishedAt.HasValue)
+                                        {
+                                            <span class="faint small">@rel.PublishedAt.Value.ToString("yyyy-MM-dd")</span>
+                                        }
+                                        <button type="button" class="btn btn-sm @(isSelected ? "btn-primary" : "")" @onclick="() => SelectRelease(rel)">
+                                            @(isSelected ? "Selected" : "Select")
+                                        </button>
+                                    </div>
+                                </div>
+                                @if (!string.IsNullOrWhiteSpace(rel.Body))
+                                {
+                                    <details style="margin-top:8px">
+                                        <summary class="small muted" style="cursor:pointer">Release notes</summary>
+                                        <pre class="code-block small" style="margin-top:6px;white-space:pre-wrap;max-height:180px;overflow:auto">@rel.Body</pre>
+                                    </details>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                else if (checkResult?.Releases is { Count: > 0 })
+                {
+                    <p class="muted small" style="margin:0">
+                        No upgrade releases available. You are running v@(VersionInfo.Version), and older or matching versions are hidden because downgrades are not allowed.
+                    </p>
+                }
+                else
+                {
+                    <p class="muted small" style="margin:0">
+                        No upgrade releases returned from GitHub. In-app updates require a published release newer than v@(VersionInfo.Version).
+                    </p>
+                }
+            </div>
+        </div>
+
+        <div class="card updates-action-card">
+            <div class="card-head cache-head">
+                <h3 style="margin:0">Push or Schedule Update</h3>
+                <span class="badge @(CanAutomateUpdate ? "ok" : "muted")">@(CanAutomateUpdate ? "Ready" : "Manual only")</span>
+            </div>
+            <div class="card-pad">
+                @if (!CanAutomateUpdate)
+                {
+                    <div class="alert info small" style="margin-bottom:14px">
+                        <Icon Name="info" />
+                        <div>
+                            <b>@(updaterStatus?.Message ?? "Updater sidecar not connected.")</b>
+                            <div style="margin-top:4px">
+                                To upgrade manually with Docker Compose, run:
+                                <code>docker compose pull &amp;&amp; docker compose up -d</code>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                <div class="field">
+                    <label for="target-upgrade-version">Target Image Tag / Version</label>
+                    <select id="target-upgrade-version"
+                            value="@selectedTag"
+                            disabled="@(UpgradeReleases.Count == 0)"
+                            @onchange="OnTargetTagChanged">
+                        @if (UpgradeReleases.Count == 0)
+                        {
+                            <option value="">No upgrade versions available</option>
+                        }
+                        else
+                        {
+                            @foreach (var rel in UpgradeReleases)
+                            {
+                                var isLatest = string.Equals(checkResult?.LatestRelease?.Version, rel.Version, StringComparison.OrdinalIgnoreCase);
+                                <option value="@rel.Version">v@(rel.Version)@(rel.IsPrerelease ? " (Pre-release)" : "")@(isLatest ? " (Latest)" : "")</option>
+                            }
+                        }
+                    </select>
+                    <span class="small muted">Pulled from <code>ghcr.io/arjunreddy-001/query-gate:&lt;tag&gt;</code>. Only releases newer than v@(VersionInfo.Version) can be selected.</span>
+                </div>
+
+                <div class="tabs" style="margin-bottom:14px">
+                    <button type="button" class="tab @(updateMode == "immediate" ? "active" : "")" @onclick='() => SetMode("immediate")'>
+                        <Icon Name="zap" />Update Now
+                    </button>
+                    <button type="button" class="tab @(updateMode == "scheduled" ? "active" : "")" @onclick='() => SetMode("scheduled")'>
+                        <Icon Name="clock" />Schedule Update
+                    </button>
+                </div>
+
+                @if (updateMode == "scheduled")
+                {
+                    <div class="field">
+                        <label>Scheduled Date &amp; Time (Your Local Time)</label>
+                        <input type="datetime-local" @bind="scheduledLocalInput" @bind:format="yyyy-MM-ddTHH:mm" />
+                        <span class="small muted">Users see a scheduled maintenance notice banner ahead of this time.</span>
+                    </div>
+                    <div class="field">
+                        <label>Scheduled Maintenance Banner Message</label>
+                        <textarea rows="2" @bind="scheduledBannerMessage" placeholder="Scheduled maintenance notice shown to users before the update begins."></textarea>
+                    </div>
+                }
+
+                <div class="field">
+                    <label>Maintenance Screen Message (Shown During Update)</label>
+                    <textarea rows="2" @bind="maintenanceMessageInput" placeholder="Message displayed to users while Query Gate restarts."></textarea>
+                    <span class="small muted">Maintenance Mode turns on automatically when the update starts and disables automatically once startup finishes.</span>
+                </div>
+
+                <div class="alert warn small" style="margin-top:10px;margin-bottom:12px">
+                    <Icon Name="alert" />
+                    <div>
+                        <b>Upgrade disclaimer:</b> Downgrades are not allowed because EF Core database schema migrations applied during an upgrade cannot be automatically reverted. Back up your PostgreSQL database before upgrading. Automatic rollback only covers failed container health checks.
+                    </div>
+                </div>
+
+                <div class="row-inline" style="gap:8px;margin-top:12px">
+                    @if (updateMode == "immediate")
+                    {
+                        <button type="button"
+                                class="btn btn-primary"
+                                disabled="@(busy || !CanAutomateUpdate || activeJob is not null || string.IsNullOrWhiteSpace(selectedTag) || UpgradeReleases.Count == 0)"
+                                @onclick="() => confirmingImmediate = true">
+                            <Icon Name="arrow-up-circle" />Push Immediate Update
+                        </button>
+                    }
+                    else
+                    {
+                        <button type="button"
+                                class="btn btn-primary"
+                                disabled="@(busy || updaterStatus?.IsConfigured != true || activeJob is not null || pendingScheduled is not null || string.IsNullOrWhiteSpace(selectedTag) || UpgradeReleases.Count == 0)"
+                                @onclick="ScheduleAsync">
+                            <Icon Name="clock" />Schedule Update
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3 style="margin:0">Update History</h3>
+        </div>
+        @if (history.Count == 0)
+        {
+            <div class="empty">No platform updates have been recorded yet.</div>
+        }
+        else
+        {
+            <div class="table-wrap updates-history-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Version</th>
+                            <th>Mode</th>
+                            <th>Status</th>
+                            <th>Requested By</th>
+                            <th>Scheduled / Started</th>
+                            <th>Completed</th>
+                            <th class="right">Details</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var j in history)
+                        {
+                            <tr>
+                                <td><code>v@(j.FromVersion)</code> to <code>v@(j.TargetVersion)</code></td>
+                                <td>@j.TriggerMode</td>
+                                <td>
+                                    <span class="badge @JobBadgeClass(j.Status)">@j.Status</span>
+                                </td>
+                                <td>@j.RequestedByEmail</td>
+                                <td>
+                                    @if (j.StartedAt.HasValue)
+                                    {
+                                        @Local(j.StartedAt.Value)
+                                    }
+                                    else if (j.ScheduledForUtc.HasValue)
+                                    {
+                                        <span>Scheduled: @Local(j.ScheduledForUtc.Value)</span>
+                                    }
+                                    else
+                                    {
+                                        @Local(j.CreatedAt)
+                                    }
+                                </td>
+                                <td>@(j.CompletedAt.HasValue ? Local(j.CompletedAt.Value) : "-")</td>
+                                <td class="right">
+                                    @if (!string.IsNullOrWhiteSpace(j.ErrorMessage) || !string.IsNullOrWhiteSpace(j.Logs))
+                                    {
+                                        <button type="button" class="btn btn-sm" @onclick="() => inspectedJob = j">View logs</button>
+                                    }
+                                    else
+                                    {
+                                        <span class="faint small">-</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+}
+
+<ConfirmDialog IsOpen="@confirmingImmediate"
+               Title="Push immediate update?"
+               Message="@($"Query Gate will enter Maintenance Mode, pull version '{selectedTag.Trim()}', and restart the application container.")"
+               Details="Non-SuperAdmin users will see the maintenance screen and queries will be paused until the new container finishes starting. Maintenance Mode disables automatically on completion."
+               ConfirmText="Start Update Now"
+               OnConfirm="ConfirmImmediateAsync"
+               OnCancel="() => confirmingImmediate = false" />
+
+@if (inspectedJob is not null)
+{
+    <div class="modal-backdrop" @onclick="() => inspectedJob = null">
+        <div class="modal card" style="max-width:680px;width:92vw" @onclick:stopPropagation>
+            <div class="card-head cache-head">
+                <h3 style="margin:0">Update Logs: v@(inspectedJob.FromVersion) to v@(inspectedJob.TargetVersion)</h3>
+                <button type="button" class="icon-btn" aria-label="Close" @onclick="() => inspectedJob = null"><Icon Name="x" /></button>
+            </div>
+            <div class="card-pad">
+                @if (!string.IsNullOrWhiteSpace(inspectedJob.ErrorMessage))
+                {
+                    <div class="alert bad small" style="margin-bottom:12px">@inspectedJob.ErrorMessage</div>
+                }
+                <pre class="code-block small" style="max-height:360px;overflow:auto">@(string.IsNullOrWhiteSpace(inspectedJob.Logs) ? "No logs captured." : inspectedJob.Logs)</pre>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public EventCallback<bool> OnUpdateAvailabilityChanged { get; set; }
+
+    private bool ready, checking, busy, maintenanceActive, includePrereleases, confirmingImmediate;
+    private UpdateCheckResult? checkResult;
+    private UpdaterStatus? updaterStatus;
+    private PlatformUpdateJob? pendingScheduled;
+    private PlatformUpdateJob? activeJob;
+    private UpdaterJobResponse? activeRemoteStatus;
+    private PlatformUpdateJob? inspectedJob;
+    private List<PlatformUpdateJob> history = [];
+
+    private string selectedTag = "";
+    private string? selectedReleaseUrl;
+    private string? selectedReleaseNotes;
+    private string updateMode = "immediate";
+    private DateTime scheduledLocalInput = DateTime.Now.AddHours(1);
+    private string scheduledBannerMessage = "";
+    private string maintenanceMessageInput = "";
+
+    private IReadOnlyList<ReleaseInfo> UpgradeReleases =>
+        checkResult?.UpgradeReleases ?? [];
+
+    private bool CanAutomateUpdate =>
+        updaterStatus?.IsConfigured == true && updaterStatus.IsConnected && updaterStatus.DockerReady;
+
+    protected override async Task OnLoadAsync()
+    {
+        await RefreshAsync(forceReleases: false);
+        ready = true;
+    }
+
+    private async Task RefreshAsync(bool forceReleases)
+    {
+        checking = true;
+        try
+        {
+            maintenanceActive = await Cfg.GetPlatformBoolAsync("Platform:MaintenanceMode");
+            updaterStatus = await UpdateSvc.GetUpdaterStatusAsync();
+            checkResult = await UpdateSvc.CheckForUpdatesAsync(forceRefresh: forceReleases, includePrereleases: includePrereleases);
+            pendingScheduled = await UpdateSvc.GetPendingScheduledUpdateAsync();
+            activeJob = await UpdateSvc.GetActiveInProgressUpdateAsync();
+            history = await UpdateSvc.ListJobsAsync(25);
+
+            if (activeJob is not null && updaterStatus.IsConnected)
+            {
+                activeRemoteStatus = await UpdateSvc.GetUpdaterJobAsync(activeJob.Id);
+            }
+            else
+            {
+                activeRemoteStatus = null;
+            }
+
+            var upgrades = UpgradeReleases;
+            if (upgrades.Count > 0)
+            {
+                var currentMatch = upgrades.FirstOrDefault(r => string.Equals(r.Version, selectedTag, StringComparison.OrdinalIgnoreCase));
+                SelectRelease(currentMatch ?? upgrades[0]);
+            }
+            else
+            {
+                selectedTag = "";
+                selectedReleaseUrl = null;
+                selectedReleaseNotes = null;
+                UpdateDefaultMessages();
+            }
+
+            if (OnUpdateAvailabilityChanged.HasDelegate)
+            {
+                await OnUpdateAvailabilityChanged.InvokeAsync(upgrades.Count > 0);
+            }
+        }
+        finally
+        {
+            checking = false;
+        }
+    }
+
+    private async Task TogglePrereleasesAsync(ChangeEventArgs e)
+    {
+        includePrereleases = e.Value is bool b && b;
+        await RefreshAsync(forceReleases: true);
+    }
+
+    private void OnTargetTagChanged(ChangeEventArgs e)
+    {
+        var tag = e.Value?.ToString() ?? "";
+        var match = UpgradeReleases.FirstOrDefault(r => string.Equals(r.Version, tag, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            SelectRelease(match);
+        }
+        else
+        {
+            selectedTag = "";
+            selectedReleaseUrl = null;
+            selectedReleaseNotes = null;
+            UpdateDefaultMessages();
+        }
+    }
+
+    private void SelectRelease(ReleaseInfo rel)
+    {
+        selectedTag = rel.Version;
+        selectedReleaseUrl = rel.HtmlUrl;
+        selectedReleaseNotes = rel.Body;
+        UpdateDefaultMessages();
+    }
+
+    private void SetMode(string mode)
+    {
+        updateMode = mode;
+        UpdateDefaultMessages();
+    }
+
+    private void UpdateDefaultMessages()
+    {
+        var tag = string.IsNullOrWhiteSpace(selectedTag) ? VersionInfo.Version : SemVerComparer.NormalizeTagVersion(selectedTag);
+        maintenanceMessageInput = $"Query Gate is currently updating to v{tag} and will be back online shortly.";
+        var utc = new DateTimeOffset(DateTime.SpecifyKind(scheduledLocalInput, DateTimeKind.Local)).ToUniversalTime();
+        scheduledBannerMessage = $"Scheduled maintenance: Query Gate will update to v{tag} on {utc:MMM d, yyyy 'at' HH:mm 'UTC'}. Brief downtime is expected.";
+    }
+
+    private async Task ConfirmImmediateAsync()
+    {
+        confirmingImmediate = false;
+        busy = true;
+        try
+        {
+            var res = await UpdateSvc.TriggerImmediateUpdateAsync(
+                Me,
+                selectedTag,
+                selectedReleaseUrl,
+                selectedReleaseNotes,
+                maintenanceMessageInput);
+
+            Say(res.Ok ? (res.Value ?? "Update started.") : (res.Error ?? "Failed to start update."), !res.Ok);
+            await RefreshAsync(forceReleases: false);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task ScheduleAsync()
+    {
+        busy = true;
+        try
+        {
+            var localDt = DateTime.SpecifyKind(scheduledLocalInput, DateTimeKind.Local);
+            var scheduledUtc = new DateTimeOffset(localDt).ToUniversalTime();
+            var res = await UpdateSvc.ScheduleUpdateAsync(
+                Me,
+                selectedTag,
+                scheduledUtc,
+                selectedReleaseUrl,
+                selectedReleaseNotes,
+                scheduledBannerMessage,
+                maintenanceMessageInput);
+
+            Say(res.Ok ? (res.Value ?? "Update scheduled.") : (res.Error ?? "Failed to schedule update."), !res.Ok);
+            await RefreshAsync(forceReleases: false);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task CancelScheduledAsync(Guid jobId)
+    {
+        busy = true;
+        try
+        {
+            var res = await UpdateSvc.CancelScheduledUpdateAsync(Me, jobId);
+            Say(res.Ok ? (res.Value ?? "Scheduled update cancelled.") : (res.Error ?? "Could not cancel update."), !res.Ok);
+            await RefreshAsync(forceReleases: false);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private static string JobBadgeClass(string status) => status switch
+    {
+        UpdateJobStatus.Succeeded => "ok",
+        UpdateJobStatus.Failed => "bad",
+        UpdateJobStatus.InProgress or UpdateJobStatus.Scheduled => "warn",
+        _ => "muted"
+    };
+}

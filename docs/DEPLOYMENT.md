@@ -16,7 +16,7 @@ For these instructions, use a single app instance. Scaling interactive server se
 
 ## Docker
 
-Use the [Docker Compose guide](./DOCKER.md) for quickstart instructions with bundled PostgreSQL 17 and auto-generated persistent keys.
+Use the [single-command install and updates guide](./INSTALL-AND-UPDATES.md) for production Linux servers (`install.sh` + GHCR + in-app SuperAdmin updates), or the [Docker Compose guide](./DOCKER.md) to build and run directly from source. For release automation details, see [VERSIONING-AND-RELEASES.md](./VERSIONING-AND-RELEASES.md).
 
 ## IIS on Windows
 

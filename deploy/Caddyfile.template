@@ -1,0 +1,3 @@
+{$QUERYGATE_DOMAIN} {
+    reverse_proxy query-gate:5176
+}
