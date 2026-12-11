@@ -753,6 +753,8 @@ public sealed class ExecutionService(
             try
             {
                 await RunAsync(database, dbDesc?.DecryptedConnectionString, options, analysis, result, timeout, maxRows, batchTracker, cts.Token);
+                // MySQL SLEEP() returns normally when its query is killed, so honour the cancel request.
+                cts.Token.ThrowIfCancellationRequested();
                 result.Outcome = "Success";
 
                 var canUnmask = permissions.Resolve(Perm.Unmask, rules);
