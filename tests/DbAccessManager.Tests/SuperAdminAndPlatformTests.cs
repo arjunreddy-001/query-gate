@@ -341,6 +341,12 @@ public class SuperAdminAndPlatformTests
         // Maintenance mode blocks developer query execution while allowing SuperAdmin
         await using (var db = await h.Factory.CreateDbContextAsync())
         {
+            db.UserTenantMemberships.Add(new UserTenantMembership
+            {
+                UserId = devUser.Id,
+                TenantId = h.DefaultTenantId,
+                Role = Roles.Developer
+            });
             db.ManagedDatabases.Add(new ManagedDatabase
             {
                 Id = Guid.NewGuid(),

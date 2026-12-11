@@ -621,6 +621,20 @@ public class BlazorComponentTests : BunitContext
         Assert.Contains("data-ws-outcome-bad", landingJs);
     }
 
+    [Fact]
+    public void DocumentationPage_MobileToc_SticksBelowPublicHeader()
+    {
+        var repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var publicCss = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "css", "public.css"));
+        var appJs = File.ReadAllText(Path.Combine(repoRoot, "wwwroot", "js", "app.js"));
+
+        Assert.Contains("--docs-header-h: 59px;", publicCss);
+        Assert.Contains("--docs-header-h: 61px;", publicCss);
+        Assert.Contains("top: var(--docs-header-h, 59px);", publicCss);
+        Assert.Contains("scroll-margin-top: calc(var(--docs-header-h, 59px) + var(--docs-mobile-nav-h, 72px) + 16px);", publicCss);
+        Assert.Contains("syncStickyOffsets", appJs);
+    }
+
     [Theory]
     [InlineData("super-1", Roles.SuperAdmin, 2, true)]
     [InlineData("dev-multi", Roles.Developer, 2, true)]

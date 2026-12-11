@@ -1201,10 +1201,14 @@ window.dbam = (function () {
 
   /* ── Documentation navigation scroll highlighting ── */
   function attachDocsNavHighlight() {
-    // If a previous scroll handler was attached, clean it up first
+    // If previous scroll or resize handlers were attached, clean them up first
     if (window._docsScrollHandler) {
       window.removeEventListener("scroll", window._docsScrollHandler);
       window._docsScrollHandler = null;
+    }
+    if (window._docsResizeHandler) {
+      window.removeEventListener("resize", window._docsResizeHandler);
+      window._docsResizeHandler = null;
     }
 
     var docsContent = document.querySelector(".docs-content");
@@ -1254,8 +1258,37 @@ window.dbam = (function () {
 
     if (!sections.length) return;
 
+    var docsPage = document.querySelector(".docs-page");
+    var publicHeader = document.querySelector(".public-header");
+    var mobileNav = document.querySelector(".docs-mobile-nav");
     var currentTitleEl = document.querySelector(".docs-mobile-current-title");
     var backToTopBtn = document.getElementById("docsBackToTop");
+    var stickyThreshold = 140;
+
+    function syncStickyOffsets() {
+      var headerHeight = publicHeader
+        ? Math.ceil(publicHeader.getBoundingClientRect().height)
+        : 0;
+      var mobileNavVisible =
+        mobileNav && getComputedStyle(mobileNav).display !== "none";
+      var mobileNavHeight = mobileNavVisible
+        ? Math.ceil(mobileNav.getBoundingClientRect().height)
+        : 0;
+
+      if (docsPage && headerHeight > 0) {
+        docsPage.style.setProperty("--docs-header-h", headerHeight + "px");
+      }
+      if (docsPage && mobileNavHeight > 0) {
+        docsPage.style.setProperty(
+          "--docs-mobile-nav-h",
+          mobileNavHeight + "px",
+        );
+      }
+
+      stickyThreshold = mobileNavVisible
+        ? headerHeight + mobileNavHeight + 32
+        : 140;
+    }
 
     function updateActiveSection(activeSection) {
       if (!activeSection) return;
@@ -1283,10 +1316,9 @@ window.dbam = (function () {
       if (isBottom) {
         activeSection = sections[sections.length - 1];
       } else {
-        var threshold = 140;
         for (var i = 0; i < sections.length; i++) {
           var rect = sections[i].el.getBoundingClientRect();
-          if (rect.top <= threshold) {
+          if (rect.top <= stickyThreshold) {
             activeSection = sections[i];
           }
         }
@@ -1303,9 +1335,16 @@ window.dbam = (function () {
       }
     }
 
+    function onResize() {
+      syncStickyOffsets();
+      onScroll();
+    }
+
     window._docsScrollHandler = onScroll;
+    window._docsResizeHandler = onResize;
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    syncStickyOffsets();
     onScroll();
 
     window._updateActiveDocsSectionById = function (id) {

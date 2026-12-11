@@ -220,6 +220,94 @@ test("End-to-End Browser Automation: Query Gate", async (t) => {
     },
   );
 
+  await t.test(
+    "6b. Documentation mobile 'On this page' menu stays sticky below header on scroll",
+    async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(`${BASE_URL}/documentation`, {
+        waitUntil: "networkidle",
+        timeout: 15000,
+      });
+
+      await page.evaluate(() => window.scrollTo(0, 800));
+      await page.waitForTimeout(150);
+
+      const layout = await page.evaluate(() => {
+        const header = document.querySelector(".public-header");
+        const mobileNav = document.querySelector(".docs-mobile-nav");
+        const trigger = document.getElementById("docsMobileTocTrigger");
+        if (!header || !mobileNav || !trigger) return null;
+
+        const hRect = header.getBoundingClientRect();
+        const nRect = mobileNav.getBoundingClientRect();
+        const tRect = trigger.getBoundingClientRect();
+        const hitEl = document.elementFromPoint(
+          tRect.left + tRect.width / 2,
+          tRect.top + tRect.height / 2,
+        );
+        return {
+          headerBottom: hRect.bottom,
+          navTop: nRect.top,
+          navBottom: nRect.bottom,
+          triggerTop: tRect.top,
+          triggerBottom: tRect.bottom,
+          triggerClickable: Boolean(hitEl && trigger.contains(hitEl)),
+        };
+      });
+
+      assert.ok(layout, "Expected mobile documentation header and TOC trigger");
+      assert.ok(
+        layout.navTop >= layout.headerBottom - 1,
+        `Expected sticky mobile nav (${layout.navTop}) to sit below header (${layout.headerBottom})`,
+      );
+      assert.ok(
+        layout.triggerTop >= layout.headerBottom - 1 &&
+          layout.triggerBottom <= 844,
+        `Expected TOC trigger (${layout.triggerTop}..${layout.triggerBottom}) to stay visible in viewport`,
+      );
+      assert.ok(
+        layout.triggerClickable,
+        "Expected TOC trigger to receive pointer hits without being covered by header",
+      );
+
+      await page.click("#docsMobileTocTrigger");
+      await page.waitForTimeout(100);
+
+      const isOpen = await page
+        .locator("#docsMobileToc.is-open #docsMobileDropdown")
+        .isVisible();
+      assert.ok(isOpen, "Expected mobile TOC dropdown to open when clicked");
+
+      await page.click('#docsMobileDropdown a[href$="#deployment"]');
+      await page.waitForTimeout(250);
+
+      const afterJump = await page.evaluate(() => {
+        const mobileToc = document.getElementById("docsMobileToc");
+        const mobileNav = document.querySelector(".docs-mobile-nav");
+        const heading = document.querySelector("#deployment h2");
+        if (!mobileToc || !mobileNav || !heading) return null;
+        return {
+          isOpen: mobileToc.classList.contains("is-open"),
+          navBottom: mobileNav.getBoundingClientRect().bottom,
+          headingTop: heading.getBoundingClientRect().top,
+        };
+      });
+
+      assert.ok(afterJump, "Expected deployment section after anchor jump");
+      assert.equal(
+        afterJump.isOpen,
+        false,
+        "Expected mobile TOC dropdown to close after selecting a section",
+      );
+      assert.ok(
+        afterJump.headingTop >= afterJump.navBottom - 2,
+        `Expected target heading (${afterJump.headingTop}) to land below sticky mobile nav (${afterJump.navBottom})`,
+      );
+
+      await page.setViewportSize({ width: 1280, height: 800 });
+    },
+  );
+
   await t.test("7. Blazor reconnect modal exists in DOM", async () => {
     await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
     const reconnectModal = await page

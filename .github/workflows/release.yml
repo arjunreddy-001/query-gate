@@ -71,13 +71,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
+        id: checkout_tag
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && github.ref || needs.resolve-version.outputs.tag }}
         continue-on-error: true
 
       - name: Fallback checkout main for manual dispatch
-        if: steps[0].outcome != 'success'
+        if: steps.checkout_tag.outcome != 'success'
         uses: actions/checkout@v4
 
       - name: Set up QEMU

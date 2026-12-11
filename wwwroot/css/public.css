@@ -2169,6 +2169,7 @@ h1[tabindex="-1"]:focus {
   left: 0;
   right: 0;
   max-height: 65vh;
+  max-height: min(65vh, calc(100dvh - var(--docs-header-h, 61px) - 96px));
   overflow-y: auto;
   background: var(--bg-elev);
   border: 1px solid var(--line-strong);
@@ -2752,7 +2753,7 @@ h1[tabindex="-1"]:focus {
   position: fixed;
   bottom: 24px;
   right: 24px;
-  z-index: 50;
+  z-index: 40;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2958,22 +2959,27 @@ h1[tabindex="-1"]:focus {
   .docs-sidebar {
     display: none;
   }
+  .docs-page {
+    --docs-header-h: 59px;
+    --docs-mobile-nav-h: 72px;
+  }
   .docs-mobile-nav {
     display: flex;
     flex-direction: column;
     gap: 8px;
     position: sticky;
-    top: 0;
-    z-index: 30;
+    top: var(--docs-header-h, 59px);
+    z-index: 45;
     background: var(--bg);
     padding: 10px 20px 12px;
     margin: 0 -20px;
     border-bottom: 1px solid var(--line);
+    -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
   }
   .docs-content section,
   .docs-subsection {
-    scroll-margin-top: 115px;
+    scroll-margin-top: calc(var(--docs-header-h, 59px) + var(--docs-mobile-nav-h, 72px) + 16px);
   }
   .docs-guide-cards,
   .docs-deploy-cards {
@@ -3075,7 +3081,6 @@ h1[tabindex="-1"]:focus {
   }
   .docs-subsection {
     padding: 16px 14px;
-    scroll-margin-top: 110px;
   }
   .docs-subsection h3 {
     font-size: 1.15rem;
@@ -3372,6 +3377,9 @@ h1[tabindex="-1"]:focus {
   .masking-lab-header {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .docs-page {
+    --docs-header-h: 61px;
   }
   .docs-mobile-nav {
     margin: 0 -16px;
